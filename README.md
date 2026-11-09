@@ -1,0 +1,74 @@
+# Calligraphy EDA — Official KiCad Action Plugin (`PCM`)
+
+[![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com)
+[![KiCad 8/9 Compatible](https://img.shields.io/badge/KiCad-8.0%20%7C%209.0-314cb0?style=for-the-badge)](https://calligraphyeda.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
+
+**1-click pre-flight complexity quote and autonomous `0-DRC` PCB routing bridge for KiCad 8 & KiCad 9.**
+
+Stop fighting airwires, BGA escape bottlenecks, and post-route DRC violations by hand. **Calligraphy EDA** ([https://calligraphyeda.com](https://calligraphyeda.com)) takes unrouted KiCad (`.kicad_pcb`), Altium (`.PcbDoc`), Eagle (`.brd`), and Specctra (`.dsn`) boards and routes them autonomously to **100.0% net completion (`0` unconnected items)** and **`0` native `kicad-cli pcb drc --severity-all` violations**.
+
+---
+
+## Challenge: Try to Stump Our Router (`$0` 350-DPI Copper Proof)
+
+Got a dense 2-layer or multi-layer board that choked Freerouting or took all weekend to route by hand?
+
+1. **Test-Drive Instantly in the Browser (`$0`)**: Visit **[https://calligraphyeda.com](https://calligraphyeda.com)** and click any of the **1-Click Sample Boards** (`2L Maker RP2040`, `4L Vibe Carrier`, `6L High-Speed MCU`)—or drop your own unrouted `.kicad_pcb` file.
+2. **Inspect Before You Pay**: Pan and zoom across the **350-DPI Copper Proof Loupe** and interactive **3D WebGL Viewer** for `$0` upfront.
+3. **Strict `100.0% + 0 DRC` Commercial Gate**: If our routing engine cannot close your board to `100.0%` geometric completion and `0` native KiCad copper DRC errors, **you cannot be charged**.
+
+---
+
+## Visual Proof — Routed to `100.0%` Completion & `0` Native KiCad DRC Errors
+
+### 1. `Karabas-Nano` — 738 Pads, 928 Connections on Just **2 Copper Layers** (`0` DRC)
+
+| 350-DPI Routed Copper Proof (`F.Cu` + `B.Cu`) | Raytraced 3D Board Verification |
+| :---: | :---: |
+| ![Karabas-Nano 2-Layer 738 Pads 0-DRC Copper Proof](assets/karabas_nano_2layer_738pads_0drc_copper.png) | ![Karabas-Nano 2-Layer 738 Pads 3D View](assets/karabas_nano_2layer_738pads_0drc_3d.png) |
+
+### 2. `Decelerator-4030` — 908 Pads, High-Density Multi-Layer Breakouts (`0` DRC)
+
+| 350-DPI Routed Copper Proof | Raytraced 3D Board Verification |
+| :---: | :---: |
+| ![Decelerator-4030 908 Pads 0-DRC Copper Proof](assets/decelerator4030_908pads_0drc_copper.png) | ![Decelerator-4030 908 Pads 3D View](assets/decelerator4030_908pads_0drc_3d.png) |
+
+### 3. `Teensy MCU Breakout` — Mixed-Pitch Signal Integrity & Ground Return Continuity (`0` DRC)
+
+| 350-DPI Routed Copper Proof | Raytraced 3D Board Verification |
+| :---: | :---: |
+| ![Teensy MCU Breakout 0-DRC Copper Proof](assets/teensy_mcu_breakout_0drc_copper.png) | ![Teensy MCU Breakout 3D View](assets/teensy_mcu_breakout_0drc_3d.png) |
+
+---
+
+## Installation (KiCad 8 & KiCad 9)
+
+### Option A: Direct Scripting Plugin Folder Copy
+
+Copy the `plugins/` folder into your KiCad scripting plugins directory:
+
+- **Linux**: `~/.local/share/kicad/8.0/scripting/plugins/calligraphy_kicad_plugin/`
+- **macOS**: `~/Documents/KiCad/8.0/scripting/plugins/calligraphy_kicad_plugin/`
+- **Windows**: `%APPDATA%\KiCad\8.0\scripting\plugins\calligraphy_kicad_plugin\`
+
+```bash
+git clone https://github.com/calligraphysystems/calligraphy-kicad-plugin.git
+mkdir -p ~/.local/share/kicad/8.0/scripting/plugins/
+cp -r calligraphy-kicad-plugin/plugins ~/.local/share/kicad/8.0/scripting/plugins/calligraphy_kicad_plugin
+```
+
+Then open **KiCad PCB Editor (`pcbnew`)** -> **Tools** -> **External Plugins** -> **Refresh Plugins**, and click **Calligraphy EDA — Autonomous 0-DRC PCB Router (`$0` Copper Proof)**.
+
+### Option B: Headless CLI / Claude Code & Cursor MCP Integration
+
+Building hardware with **Claude Code**, **Cursor**, **Windsurf**, or **OpenClaw**? Check out our companion open-source MCP repository:
+- **[github.com/calligraphysystems/vibe-hardware-mcp](https://github.com/calligraphysystems/vibe-hardware-mcp)**
+- **Agent Discovery (`llms.txt`)**: [https://calligraphyeda.com/llms.txt](https://calligraphyeda.com/llms.txt)
+- **MCP Manifest**: [https://calligraphyeda.com/api/v1/mcp/manifest](https://calligraphyeda.com/api/v1/mcp/manifest)
+
+---
+
+## License
+
+MIT License — Copyright (c) 2026 Calligraphy Systems LLC ([https://calligraphyeda.com](https://calligraphyeda.com)).

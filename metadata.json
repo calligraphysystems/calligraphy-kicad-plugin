@@ -1,0 +1,34 @@
+{
+  "$schema": "https://go.kicad.org/pcm/schemas/v1",
+  "name": "Calligraphy EDA Autonomous 0-DRC Router",
+  "description": "1-click autonomous PCB routing & 350-DPI pre-purchase copper proof inspection (100.0% net completion, 0 native KiCad DRC violations)",
+  "description_full": "Official KiCad Action Plugin for Calligraphy EDA (https://calligraphyeda.com). Computes an instant pre-flight complexity quote on the active .kicad_pcb layout and bridges directly to the Calligraphy EDA Foundry Portal, where you can inspect a 350-DPI interactive copper proof and 3D WebGL preview for $0 upfront before unlocking a turnkey JLCPCB/PCBWay factory .ZIP.",
+  "identifier": "com.calligraphyeda.kicad-plugin",
+  "type": "plugin",
+  "author": {
+    "name": "Calligraphy Systems LLC",
+    "contact": {
+      "web": "https://calligraphyeda.com",
+      "email": "support@calligraphyeda.com"
+    }
+  },
+  "maintainer": {
+    "name": "Calligraphy Systems LLC",
+    "contact": {
+      "web": "https://calligraphyeda.com",
+      "email": "support@calligraphyeda.com"
+    }
+  },
+  "license": "MIT",
+  "resources": {
+    "homepage": "https://calligraphyeda.com",
+    "repository": "https://github.com/calligraphysystems/calligraphy-kicad-plugin"
+  },
+  "versions": [
+    {
+      "version": "1.0.0",
+      "status": "stable",
+      "kicad_version": "8.0"
+    }
+  ]
+}
