@@ -1,8 +1,8 @@
 {
   "$schema": "https://go.kicad.org/pcm/schemas/v1",
-  "name": "Calligraphy EDA Autonomous 0-DRC Router",
-  "description": "1-click autonomous PCB routing & 350-DPI pre-purchase copper proof inspection (100.0% net completion, 0 native KiCad DRC violations)",
-  "description_full": "Official KiCad Action Plugin for Calligraphy EDA (https://calligraphyeda.com). Computes an instant pre-flight complexity quote on the active .kicad_pcb layout and bridges directly to the Calligraphy EDA Foundry Portal, where you can inspect a 350-DPI interactive copper proof and 3D WebGL preview for $0 upfront before unlocking a turnkey JLCPCB/PCBWay factory .ZIP.",
+  "name": "Calligraphy EDA 0-DRC Autorouter",
+  "description": "Local pre-flight DFM audit and cloud 2L/4L PCB autorouter verified post-zone-fill to 0 native KiCad copper DRC errors.",
+  "description_full": "Official KiCad 8/9 Action Plugin for Calligraphy EDA (https://calligraphyeda.com).\n\nFeatures:\n- Offline local board audit directly inside pcbnew (layer stackup, SMD/THT pads, fine-pitch ICs, copper zones, unconnected airwires).\n- Live pre-flight DFM audit and complexity quote via https://calligraphyeda.com/api/v1/quote.\n- 2-layer and 4-layer automated PCB routing in clean 45-degree copper verified after a fresh zone fill with native KiCad 9 DRC (0 unconnected items, 0 copper DRC errors, 0 SMD via-in-pad).\n- Safe 1-click import of routed .kicad_pcb files or turnkey delivery .zip bundles with automatic timestamped backup.\n- Free open-hardware 2L routing (<= 150 pads) via code OPENHW; zero charge unless 100% routed with 0 copper DRC.",
   "identifier": "com.calligraphyeda.kicad-plugin",
   "type": "plugin",
   "author": {
@@ -21,12 +21,20 @@
   },
   "license": "MIT",
   "resources": {
-    "homepage": "https://calligraphyeda.com",
-    "repository": "https://github.com/calligraphysystems/calligraphy-kicad-plugin"
+    "Homepage": "https://calligraphyeda.com",
+    "GitHub": "https://github.com/calligraphysystems/calligraphy-kicad-plugin",
+    "Issue Tracker": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/issues"
   },
+  "tags": [
+    "autorouter",
+    "routing",
+    "pcb",
+    "drc",
+    "dfm"
+  ],
   "versions": [
     {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "stable",
       "kicad_version": "8.0"
     }
