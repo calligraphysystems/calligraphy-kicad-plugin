@@ -1,22 +1,26 @@
 # Calligraphy EDA — Official KiCad Action Plugin (`PCM`)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com)
-[![KiCad 8/9 Compatible](https://img.shields.io/badge/KiCad-8.0%20%7C%209.0-314cb0?style=for-the-badge)](https://calligraphyeda.com)
+[![KiCad 8/9 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010-314cb0?style=for-the-badge)](https://calligraphyeda.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
-**1-click pre-flight complexity quote and autonomous `0-DRC` PCB routing bridge for KiCad 8 & KiCad 9.**
+**1-click pre-flight complexity quote and deterministic `$3–$29` 0-DRC Copper Co-Processor bridge for KiCad 8, KiCad 9 & KiCad 10.**
 
-Stop fighting airwires, BGA escape bottlenecks, and post-route DRC violations by hand. **Calligraphy EDA** ([https://calligraphyeda.com](https://calligraphyeda.com)) takes unrouted KiCad (`.kicad_pcb`), Altium (`.PcbDoc`), Eagle (`.brd`), and Specctra (`.dsn`) boards and routes them autonomously to **100.0% net completion (`0` unconnected items)** and **`0` native `kicad-cli pcb drc --severity-all` violations**.
+Stop fighting airwires, BGA escape bottlenecks, and post-route DRC violations by hand. **Calligraphy EDA** ([https://calligraphyeda.com](https://calligraphyeda.com)) takes unrouted KiCad (`.kicad_pcb`), Altium (`.PcbDoc`), Eagle (`.brd`), and Specctra (`.dsn`) boards and routes them autonomously to **100.0% net completion (`0` unconnected items)** and **`0` native `kicad-cli pcb drc --severity-all` violations**. Works standalone in KiCad or alongside **GPT-6.3 Astra**, **Claude Code**, **Cursor**, and **Backplane** via MCP (`https://calligraphyeda.com/mcp`).
 
 ---
 
-## Challenge: Try to Stump Our Router (`$0` 350-DPI Copper Proof)
+## 2-Lane Pricing & Challenge (`$0 OPENHW` Free Tier · `$3 / $9 / $29` Copper Co-Processor)
 
 Got a dense 2-layer or multi-layer board that choked Freerouting or took all weekend to route by hand?
 
 1. **Test-Drive Instantly in the Browser (`$0`)**: Visit **[https://calligraphyeda.com](https://calligraphyeda.com)** and click any of the **1-Click Sample Boards** (`2L Maker RP2040`, `4L Vibe Carrier`, `6L High-Speed MCU`)—or drop your own unrouted `.kicad_pcb` file.
 2. **Inspect Before You Pay**: Pan and zoom across the **350-DPI Copper Proof Loupe** and interactive **3D WebGL Viewer** for `$0` upfront.
-3. **Strict `100.0% + 0 DRC` Commercial Gate**: If our routing engine cannot close your board to `100.0%` geometric completion and `0` native KiCad copper DRC errors, **you cannot be charged**.
+3. **Transparent Pricing (`100.0% + 0 DRC` Guarantee)**:
+   - **Free OSS (`OPENHW`):** `$0` (`2L <= 250` pads, zero wallet)
+   - **Copper Co-Processor:** **`$3`** (`2L <= 250p`) · **`$9`** (`4L <= 300p` or Dense `2L <= 600p`) · **`$29`** (`4L 301–600p` + 3D Nodal IR-Drop)
+   - **Turnkey Fab Bundle + 30d ECO:** **`$49` (`2L`) / `$149` (`4L`)**
+   - If your board does not close to `100.0%` completion and `0` native KiCad copper DRC errors, **`$0` is charged**.
 
 ---
 
@@ -42,7 +46,7 @@ Got a dense 2-layer or multi-layer board that choked Freerouting or took all wee
 
 ---
 
-## Installation (KiCad 8 & KiCad 9)
+## Installation (KiCad 8, 9 & 10)
 
 ### Option A: Direct Scripting Plugin Folder Copy
 
@@ -62,7 +66,7 @@ Then open **KiCad PCB Editor (`pcbnew`)** -> **Tools** -> **External Plugins** -
 
 ### Option B: Headless CLI / Claude Code & Cursor MCP Integration
 
-Building hardware with **Claude Code**, **Cursor**, **Windsurf**, or **OpenClaw**? Check out our companion open-source MCP repository:
+Building hardware with **GPT-6.3 Astra**, **Claude Code**, **Cursor**, **Backplane**, **Windsurf**, or **OpenClaw**? Check out our companion open-source MCP repository:
 - **[github.com/calligraphysystems/vibe-hardware-mcp](https://github.com/calligraphysystems/vibe-hardware-mcp)**
 - **Agent Discovery (`llms.txt`)**: [https://calligraphyeda.com/llms.txt](https://calligraphyeda.com/llms.txt)
 - **MCP Manifest**: [https://calligraphyeda.com/api/v1/mcp/manifest](https://calligraphyeda.com/api/v1/mcp/manifest)
