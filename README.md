@@ -1,12 +1,20 @@
-# Calligraphy EDA — Official KiCad Action Plugin (`PCM`)
+# Calligraphy EDA — Official KiCad Action Plugin (`PCM` v1.2.0)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com)
-[![KiCad 8/9 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010-314cb0?style=for-the-badge)](https://calligraphyeda.com)
+[![KiCad 8/9/10 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010-314cb0?style=for-the-badge)](https://calligraphyeda.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
-**1-click pre-flight complexity quote and deterministic `$3–$29` 0-DRC Copper Co-Processor bridge for KiCad 8, KiCad 9 & KiCad 10.**
+**1-click in-KiCad pre-flight audit, job submission, and deterministic `$3–$29` 0-DRC Copper Co-Processor bridge for KiCad 8, KiCad 9 & KiCad 10.**
 
-Stop fighting airwires, BGA escape bottlenecks, and post-route DRC violations by hand. **Calligraphy EDA** ([https://calligraphyeda.com](https://calligraphyeda.com)) takes unrouted KiCad (`.kicad_pcb`), Altium (`.PcbDoc`), Eagle (`.brd`), and Specctra (`.dsn`) boards and routes them autonomously to **100.0% net completion (`0` unconnected items)** and **`0` native `kicad-cli pcb drc --severity-all` violations**. Works standalone in KiCad or alongside **GPT-6.3 Astra**, **Claude Code**, **Cursor**, and **Backplane** via MCP (`https://calligraphyeda.com/mcp`).
+Stop fighting airwires, BGA escape bottlenecks, and post-route DRC violations by hand. **Calligraphy EDA** ([https://calligraphyeda.com](https://calligraphyeda.com)) takes unrouted KiCad (`.kicad_pcb`), Altium (`.PcbDoc`), Eagle (`.brd`), and Specctra (`.dsn`) boards and routes them autonomously in clean `45°` octilinear copper to **100.0% net completion (`0` unconnected items)** and **`0` native `kicad-cli pcb drc --severity-all` violations** verified post-zone-fill. Works standalone inside KiCad or alongside **GPT-6.3 Astra**, **Claude Code**, **Cursor**, and **Backplane** via MCP (`https://calligraphyeda.com/mcp`).
+
+---
+
+## What's New in `v1.2.0`
+
+- **1-Click In-KiCad Job Submission (`Route This Board Now`)**: Submit your saved `.kicad_pcb` directly from the KiCad Action Plugin dialog with live background progress polling—no manual browser re-upload.
+- **1-Click `OPENHW` Free OSS Fast Path (`2L <= 250` pads)**: Eligible boards auto-prefill `OPENHW`, claim the `$0.00` grant, download the routed `.zip`, create a timestamped `.kicad_pcb.backup_*`, and extract the routed board ready for `File -> Revert`.
+- **Direct Proof & Checkout Deep-Link (`$3 / $9 / $29`)**: Paid Co-Processor runs open directly to your completed 350-DPI proof and unlock screen with zero re-upload.
 
 ---
 
@@ -62,7 +70,7 @@ mkdir -p ~/.local/share/kicad/8.0/scripting/plugins/
 cp -r calligraphy-kicad-plugin/plugins ~/.local/share/kicad/8.0/scripting/plugins/calligraphy_kicad_plugin
 ```
 
-Then open **KiCad PCB Editor (`pcbnew`)** -> **Tools** -> **External Plugins** -> **Refresh Plugins**, and click **Calligraphy EDA — Autonomous 0-DRC PCB Router (`$0` Copper Proof)**.
+Then open **KiCad PCB Editor (`pcbnew`)** -> **Tools** -> **External Plugins** -> **Refresh Plugins**, and click **Calligraphy EDA — 0-DRC KiCad Autorouter & Pre-Flight Audit**.
 
 ### Option B: Headless CLI / Claude Code & Cursor MCP Integration
 
