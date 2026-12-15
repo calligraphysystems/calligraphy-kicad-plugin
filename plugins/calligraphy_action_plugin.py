@@ -1,5 +1,5 @@
 """
-Calligraphy EDA — Official KiCad 8/9/10 Action Plugin (PCM) v1.2.0
+Calligraphy EDA — Official KiCad 8/9/10 Action Plugin (PCM) v1.2.1
 Local Pre-Flight Board Audit, Live DFM Quote & 0-DRC Routing Bridge
 https://calligraphyeda.com
 """
@@ -24,7 +24,7 @@ except ImportError:
     wx = None
 
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.2.1"
 FOUNDRY_BASE_URL = os.environ.get("CALLIGRAPHY_FOUNDRY_URL", "https://calligraphyeda.com").rstrip("/")
 CONFIG_PATH = os.path.expanduser("~/.calligraphy_kicad_plugin.json")
 
@@ -112,6 +112,7 @@ def _http_json_request(
     payload: dict | None = None,
     headers: dict | None = None,
     timeout: int = 30,
+    max_transient_retries: int = 0,
 ) -> dict:
     """Execute a JSON HTTP request and raise FoundryAPIError with parsed server context on HTTP errors."""
     req_headers = {
@@ -124,29 +125,35 @@ def _http_json_request(
     if headers:
         req_headers.update(headers)
 
-    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8")
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as exc:
-        err_payload = {}
-        err_msg = f"HTTP {exc.code}: {exc.reason}"
+    retries = max(0, int(max_transient_retries))
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
         try:
-            body_txt = exc.read().decode("utf-8", errors="replace")
-            if body_txt:
-                parsed = json.loads(body_txt)
-                if isinstance(parsed, dict):
-                    err_payload = parsed
-                    err_msg = str(parsed.get("error") or parsed.get("message") or err_msg)
-        except Exception:
-            pass
-        raise FoundryAPIError(
-            err_msg,
-            status_code=int(getattr(exc, "code", 0) or 0),
-            error_code=str(err_payload.get("error_code") or ""),
-            payload=err_payload,
-        ) from exc
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as exc:
+            status_code = int(getattr(exc, "code", 0) or 0)
+            if status_code in (429, 503) and attempt < retries:
+                time.sleep(0.5 * (2 ** attempt))
+                continue
+            err_payload = {}
+            err_msg = f"HTTP {exc.code}: {exc.reason}"
+            try:
+                body_txt = exc.read().decode("utf-8", errors="replace")
+                if body_txt:
+                    parsed = json.loads(body_txt)
+                    if isinstance(parsed, dict):
+                        err_payload = parsed
+                        err_msg = str(parsed.get("error") or parsed.get("message") or err_msg)
+            except Exception:
+                pass
+            raise FoundryAPIError(
+                err_msg,
+                status_code=status_code,
+                error_code=str(err_payload.get("error_code") or ""),
+                payload=err_payload,
+            ) from exc
 
 
 def analyze_board_locally(board) -> dict:
@@ -250,6 +257,7 @@ def request_preflight_quote(board_path: str) -> dict:
             "utm_medium": "action_plugin",
         },
         timeout=30,
+        max_transient_retries=2,
     )
 
 
@@ -275,7 +283,7 @@ def submit_routing_job(
             "utm_source": "kicad_pcm_plugin",
             "utm_medium": "action_plugin",
         },
-        timeout=60,
+        timeout=240,
     )
 
 
@@ -287,6 +295,7 @@ def poll_job_progress(job_id: str, download_token: str) -> dict:
         method="GET",
         headers={"X-Download-Token": download_token},
         timeout=20,
+        max_transient_retries=2,
     )
 
 
@@ -390,7 +399,7 @@ def format_report_text(board_path: str, local_stats: dict, quote: dict | None, e
             f"  Intake Status : {intake}",
             f"  Detected Scope: {layers}L | {p_tot} total pads | {p_unr} unrouted pads",
             f"  Matched Tier  : {sku} ({price_s} — charged ONLY on 100% completion & 0 copper DRC)",
-            "  Co-Processor  : $3 (2L <= 250 pads) | $9 (4L <= 250 pads) | $29 (4L Dense)",
+            "  Co-Processor  : $3 (2L <= 250 pads) | $9 (4L <= 300 pads) | $29 (4L 301-600 pads)",
         ]
 
         dfm = quote.get("free_instant_dfm_audit") or {}

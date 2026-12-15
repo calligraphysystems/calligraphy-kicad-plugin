@@ -40,7 +40,7 @@ class _MockHTTPResponse:
 
 class TestPluginV120(unittest.TestCase):
     def test_version_and_headless_safe_imports(self):
-        self.assertEqual(plugin.PLUGIN_VERSION, "1.2.0")
+        self.assertEqual(plugin.PLUGIN_VERSION, "1.2.1")
         self.assertIn("KiCad 8/9/10", plugin.__doc__)
 
     def test_headless_import_without_wx_or_pcbnew(self):
@@ -51,7 +51,7 @@ class TestPluginV120(unittest.TestCase):
             spec.loader.exec_module(mod)
         self.assertIsNone(mod.pcbnew)
         self.assertIsNone(mod.wx)
-        self.assertEqual(mod.PLUGIN_VERSION, "1.2.0")
+        self.assertEqual(mod.PLUGIN_VERSION, "1.2.1")
         self.assertEqual(
             mod.build_portal_job_url("j1", "t1"),
             f"{mod.FOUNDRY_BASE_URL}/?job_id=j1&token=t1&utm_source=kicad_pcm_plugin",
@@ -102,7 +102,7 @@ class TestPluginV120(unittest.TestCase):
 
         self.assertEqual(captured["method"], "POST")
         self.assertTrue(captured["url"].endswith("/api/v1/quote"))
-        self.assertEqual(captured["headers"]["user-agent"], "Calligraphy-KiCad-Plugin/1.2.0")
+        self.assertEqual(captured["headers"]["user-agent"], "Calligraphy-KiCad-Plugin/1.2.1")
         self.assertEqual(captured["body"]["requested_sku"], "route_2l_micro")
         self.assertEqual(captured["body"]["filename"], "test_board.kicad_pcb")
         self.assertEqual(captured["body"]["utm_source"], "kicad_pcm_plugin")
@@ -243,7 +243,7 @@ class TestPluginV120(unittest.TestCase):
 
             # Verify request details
             submit_call = calls[0]
-            self.assertEqual(submit_call[2]["user-agent"], "Calligraphy-KiCad-Plugin/1.2.0")
+            self.assertEqual(submit_call[2]["user-agent"], "Calligraphy-KiCad-Plugin/1.2.1")
             self.assertTrue(submit_call[3]["tos_accepted"])
             self.assertTrue(submit_call[3]["fab_liability_cap_accepted"])
             self.assertTrue(submit_call[3]["export_control_certified"])
@@ -271,6 +271,50 @@ class TestPluginV120(unittest.TestCase):
             url,
             f"{plugin.FOUNDRY_BASE_URL}/?job_id=job%201/a&token=tok%2Bb%3Dc&utm_source=kicad_pcm_plugin",
         )
+
+    def test_transient_retries_and_submit_timeout_no_retry(self):
+        # 1. Idempotent quote retries 429/503 up to 2 times and succeeds
+        attempts = {"quote": 0, "poll": 0, "submit": 0}
+        timeouts = {}
+
+        def fake_urlopen(req, timeout=30):
+            url = req.full_url
+            if url.endswith("/api/v1/quote"):
+                attempts["quote"] += 1
+                if attempts["quote"] < 3:
+                    code = 429 if attempts["quote"] == 1 else 503
+                    raise urllib.error.HTTPError(url, code, "Transient", None, io.BytesIO(b"{}"))
+                return _MockHTTPResponse(json.dumps({"intake_status": "OK"}).encode("utf-8"))
+            if "/progress" in url:
+                attempts["poll"] += 1
+                if attempts["poll"] == 1:
+                    raise urllib.error.HTTPError(url, 503, "Unavailable", None, io.BytesIO(b"{}"))
+                return _MockHTTPResponse(json.dumps({"progress_pct": 50}).encode("utf-8"))
+            if url.endswith("/api/v1/jobs"):
+                attempts["submit"] += 1
+                timeouts["submit"] = timeout
+                raise urllib.error.HTTPError(url, 429, "Rate Limited", None, io.BytesIO(b'{"error":"busy"}'))
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pcb = Path(tmp) / "retry_test.kicad_pcb"
+            pcb.write_text("(kicad_pcb (version 20240108))\n", encoding="utf-8")
+            with mock.patch.object(plugin.urllib.request, "urlopen", side_effect=fake_urlopen), mock.patch.object(
+                plugin.time, "sleep", return_value=None
+            ):
+                q_res = plugin.request_preflight_quote(str(pcb))
+                self.assertEqual(q_res["intake_status"], "OK")
+                self.assertEqual(attempts["quote"], 3)
+
+                p_res = plugin.poll_job_progress("j1", "tok1")
+                self.assertEqual(p_res["progress_pct"], 50)
+                self.assertEqual(attempts["poll"], 2)
+
+                with self.assertRaises(plugin.FoundryAPIError) as ctx:
+                    plugin.submit_routing_job(str(pcb), "ee@example.com")
+                self.assertEqual(ctx.exception.status_code, 429)
+                self.assertEqual(attempts["submit"], 1)
+                self.assertEqual(timeouts["submit"], 240)
 
     def test_opsec_public_surfaces_clean(self):
         forbidden_patterns = [

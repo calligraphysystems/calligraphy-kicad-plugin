@@ -1,4 +1,4 @@
-# Calligraphy EDA — Official KiCad Action Plugin (`PCM` v1.2.0)
+# Calligraphy EDA — Official KiCad Action Plugin (`PCM` v1.2.1)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com)
 [![KiCad 8/9/10 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010-314cb0?style=for-the-badge)](https://calligraphyeda.com)
@@ -10,7 +10,7 @@ Stop fighting airwires, BGA escape bottlenecks, and post-route DRC violations by
 
 ---
 
-## What's New in `v1.2.0`
+## What's New in `v1.2.1`
 
 - **1-Click In-KiCad Job Submission (`Route This Board Now`)**: Submit your saved `.kicad_pcb` directly from the KiCad Action Plugin dialog with live background progress polling—no manual browser re-upload.
 - **1-Click `OPENHW` Free OSS Fast Path (`2L <= 250` pads)**: Eligible boards auto-prefill `OPENHW`, claim the `$0.00` grant, download the routed `.zip`, create a timestamped `.kicad_pcb.backup_*`, and extract the routed board ready for `File -> Revert`.
