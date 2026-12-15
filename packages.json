@@ -1,0 +1,50 @@
+{
+  "packages": [
+    {
+      "name": "Calligraphy EDA 0-DRC Autorouter",
+      "description": "Local pre-flight DFM audit and 1-click cloud 2L/4L PCB autorouter verified post-zone-fill to 0 native KiCad 8/9/10 copper DRC errors.",
+      "description_full": "Official KiCad 8/9/10 Action Plugin for Calligraphy EDA (https://calligraphyeda.com).\n\nFeatures:\n- Offline local board audit directly inside pcbnew (layer stackup, SMD/THT pads, fine-pitch ICs, copper zones, unconnected airwires).\n- Live pre-flight DFM audit and Copper Co-Processor complexity quote ($3 for 2L <= 250 pads, $9 for 4L <= 300 pads, $29 for 4L 301-600 pads).\n- 1-click in-KiCad autonomous routing with live progress tracking, 45-degree octilinear copper traces, and strict verification after a fresh zone fill with native KiCad 8/9/10 DRC (0 unconnected items, 0 copper DRC errors, 0 SMD via-in-pad).\n- Free open-hardware 2L routing (<= 250 pads) via code OPENHW with automatic download, timestamped backup, and safe File -> Revert import.\n- Zero charge unless your board finishes 100% routed with 0 copper DRC violations.",
+      "identifier": "com.calligraphyeda.kicad-plugin",
+      "type": "plugin",
+      "author": {
+        "name": "Calligraphy Systems LLC",
+        "contact": {
+          "web": "https://calligraphyeda.com",
+          "email": "support@calligraphyeda.com"
+        }
+      },
+      "maintainer": {
+        "name": "Calligraphy Systems LLC",
+        "contact": {
+          "web": "https://calligraphyeda.com",
+          "email": "support@calligraphyeda.com"
+        }
+      },
+      "license": "MIT",
+      "resources": {
+        "Homepage": "https://calligraphyeda.com",
+        "GitHub": "https://github.com/calligraphysystems/calligraphy-kicad-plugin",
+        "Issue Tracker": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/issues"
+      },
+      "tags": [
+        "autorouter",
+        "routing",
+        "pcb",
+        "drc",
+        "dfm"
+      ],
+      "$schema": "https://go.kicad.org/pcm/schemas/v1",
+      "versions": [
+        {
+          "version": "1.2.1",
+          "status": "stable",
+          "kicad_version": "8.0",
+          "download_url": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/releases/download/v1.2.1/calligraphy-kicad-plugin-1.2.1.zip",
+          "download_sha256": "21ac5a04f5db2abef4227de4393fb0b39afc17b368e0087e6b93b53101e12195",
+          "download_size": 16650,
+          "install_size": 40981
+        }
+      ]
+    }
+  ]
+}

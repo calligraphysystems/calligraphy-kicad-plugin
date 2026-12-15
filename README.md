@@ -56,7 +56,20 @@ Got a dense 2-layer or multi-layer board that choked Freerouting or took all wee
 
 ## Installation (KiCad 8, 9 & 10)
 
-### Option A: Direct Scripting Plugin Folder Copy
+### Option A (Recommended): Native KiCad Plugin & Content Manager (Auto-Updates)
+
+1. Open **KiCad** &rarr; **Plugin and Content Manager** &rarr; **Manage Repositories** &rarr; **Add (`+`)**.
+2. Paste the official Calligraphy EDA PCM repository URL:
+
+```
+https://raw.githubusercontent.com/calligraphysystems/calligraphy-kicad-plugin/main/repository.json
+```
+
+3. Click **Save**, select **Calligraphy EDA Official KiCad PCM Repository**, and click **Install** on **Calligraphy EDA 0-DRC Autorouter**. Future plugin releases update automatically inside KiCad.
+
+*(You can also subscribe to the community [`awesome-kicad`](https://github.com/joanbono/awesome-kicad/releases/latest/download/repository.json) repository.)*
+
+### Option B: Direct Scripting Plugin Folder Copy
 
 Copy the `plugins/` folder into your KiCad scripting plugins directory:
 
@@ -72,7 +85,7 @@ cp -r calligraphy-kicad-plugin/plugins ~/.local/share/kicad/8.0/scripting/plugin
 
 Then open **KiCad PCB Editor (`pcbnew`)** -> **Tools** -> **External Plugins** -> **Refresh Plugins**, and click **Calligraphy EDA — 0-DRC KiCad Autorouter & Pre-Flight Audit**.
 
-### Option B: Headless CLI / Claude Code & Cursor MCP Integration
+### Option C: Headless CLI / Claude Code & Cursor MCP Integration
 
 Building hardware with **GPT-6.3 Astra**, **Claude Code**, **Cursor**, **Backplane**, **Windsurf**, or **OpenClaw**? Check out our companion open-source MCP repository:
 - **[github.com/calligraphysystems/vibe-hardware-mcp](https://github.com/calligraphysystems/vibe-hardware-mcp)**

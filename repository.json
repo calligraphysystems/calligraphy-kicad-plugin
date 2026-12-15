@@ -1,0 +1,23 @@
+{
+  "$schema": "https://go.kicad.org/pcm/schemas/v1#/definitions/Repository",
+  "name": "Calligraphy EDA Official KiCad PCM Repository",
+  "maintainer": {
+    "name": "Calligraphy Systems LLC",
+    "contact": {
+      "web": "https://calligraphyeda.com",
+      "email": "support@calligraphyeda.com"
+    }
+  },
+  "packages": {
+    "url": "https://raw.githubusercontent.com/calligraphysystems/calligraphy-kicad-plugin/main/packages.json",
+    "sha256": "07a7d82b32e502f9cf6328da68544f1b479a5bf43cc1beec8a3e88c6d98e4d6a",
+    "update_time_utc": "2026-12-15 22:47:38",
+    "update_timestamp": 1797374858
+  },
+  "resources": {
+    "url": "https://raw.githubusercontent.com/calligraphysystems/calligraphy-kicad-plugin/main/resources.zip",
+    "sha256": "3fab191a5d5709397dcbf8a970ac17d322b0bb8335237ebda90dd396bb24386f",
+    "update_time_utc": "2026-12-15 22:47:38",
+    "update_timestamp": 1797374858
+  }
+}
