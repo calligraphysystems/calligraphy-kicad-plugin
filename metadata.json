@@ -1,8 +1,8 @@
 {
   "$schema": "https://go.kicad.org/pcm/schemas/v1",
   "name": "Calligraphy EDA 0-DRC Autorouter",
-  "description": "Local pre-flight DFM audit and 1-click cloud 2L/4L PCB autorouter verified post-zone-fill to 0 native KiCad 8/9/10 copper DRC errors.",
-  "description_full": "Official KiCad 8/9/10 Action Plugin for Calligraphy EDA (https://calligraphyeda.com).\n\nFeatures:\n- Offline local board audit directly inside pcbnew (layer stackup, SMD/THT pads, fine-pitch ICs, copper zones, unconnected airwires).\n- Live pre-flight DFM audit and Copper Co-Processor complexity quote ($3 for 2L <= 250 pads, $9 for 4L <= 300 pads, $29 for 4L 301-600 pads).\n- 1-click in-KiCad autonomous routing with live progress tracking, 45-degree octilinear copper traces, and strict verification after a fresh zone fill with native KiCad 8/9/10 DRC (0 unconnected items, 0 copper DRC errors, 0 SMD via-in-pad).\n- Free open-hardware 2L routing (<= 250 pads) via code OPENHW with automatic download, timestamped backup, and safe File -> Revert import.\n- Zero charge unless your board finishes 100% routed with 0 copper DRC violations.",
+  "description": "Local pre-flight DFM audit and 1-click cloud 2L/4L PCB autorouter verified post-zone-fill to 0 native KiCad 8/9/10/11 copper DRC errors.",
+  "description_full": "Official KiCad 8/9/10/11 Plugin for Calligraphy EDA (https://calligraphyeda.com), featuring dual-path KiCad IPC API (kipy) for KiCad 9/10/11 and legacy SWIG ActionPlugin support for KiCad 8/9/10.\n\nFeatures:\n- Offline local board audit via KiCad IPC API (kipy) or legacy pcbnew SWIG (layer stackup, SMD/THT pads, fine-pitch ICs, copper zones, unconnected airwires).\n- Live pre-flight DFM audit and Copper Co-Processor complexity quote ($3 for 2L <= 250 pads, $9 for 4L <= 300 pads, $29 for 4L 301-600 pads).\n- 1-click in-KiCad autonomous routing with live progress tracking, 45-degree octilinear copper traces, and strict verification after a fresh zone fill with native KiCad 8/9/10/11 DRC (0 unconnected items, 0 copper DRC errors, 0 SMD via-in-pad).\n- Free open-hardware 2L routing (<= 250 pads) via code OPENHW with automatic download, timestamped backup, and safe IPC revert or File -> Revert import.\n- Zero charge unless your board finishes 100% routed with 0 copper DRC violations.",
   "identifier": "com.calligraphyeda.kicad-plugin",
   "type": "plugin",
   "author": {
@@ -34,9 +34,16 @@
   ],
   "versions": [
     {
+      "version": "1.3.0",
+      "status": "stable",
+      "kicad_version": "9.0",
+      "runtime": "ipc"
+    },
+    {
       "version": "1.2.1",
       "status": "stable",
-      "kicad_version": "8.0"
+      "kicad_version": "8.0",
+      "runtime": "swig"
     }
   ]
 }

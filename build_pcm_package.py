@@ -65,6 +65,9 @@ def main() -> int:
         (icon_64, "resources/icon.png"),
         (REPO / "plugins" / "__init__.py", "plugins/__init__.py"),
         (REPO / "plugins" / "calligraphy_action_plugin.py", "plugins/calligraphy_action_plugin.py"),
+        (REPO / "plugins" / "ipc_entry.py", "plugins/ipc_entry.py"),
+        (REPO / "plugins" / "plugin.json", "plugins/plugin.json"),
+        (REPO / "plugins" / "requirements.txt", "plugins/requirements.txt"),
         (icon_24, "plugins/icon_24.png"),
     ]
     install_size = 0
@@ -90,6 +93,13 @@ def main() -> int:
         "download_size": dl_size,
         "install_size": install_size,
     })
+    if len(pcm_meta["versions"]) > 1 and pcm_meta["versions"][1].get("version") == "1.2.1":
+        pcm_meta["versions"][1].update({
+            "download_url": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/releases/download/v1.2.1/calligraphy-kicad-plugin-1.2.1.zip",
+            "download_sha256": "21ac5a04f5db2abef4227de4393fb0b39afc17b368e0087e6b93b53101e12195",
+            "download_size": 16650,
+            "install_size": 40981,
+        })
     (PCM_OUT / "metadata.json").write_text(json.dumps(pcm_meta, indent=2) + "\n", encoding="utf-8")
 
     print(json.dumps({

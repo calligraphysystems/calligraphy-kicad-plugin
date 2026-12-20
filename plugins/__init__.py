@@ -1,3 +1,7 @@
-from .calligraphy_action_plugin import CalligraphyRouteActionPlugin
+try:
+    from .calligraphy_action_plugin import CalligraphyRouteActionPlugin
+except ImportError:
+    CalligraphyRouteActionPlugin = None
 
-CalligraphyRouteActionPlugin().register()
+if CalligraphyRouteActionPlugin is not None:
+    CalligraphyRouteActionPlugin().register()

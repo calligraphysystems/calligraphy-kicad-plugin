@@ -1,0 +1,27 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "com.calligraphyeda.kicad-plugin",
+  "name": "Calligraphy EDA 0-DRC Autorouter",
+  "description": "Local pre-flight DFM audit and 1-click cloud 2L/4L PCB autorouter verified post-zone-fill to 0 native KiCad 8/9/10/11 copper DRC errors.",
+  "runtime": {
+    "type": "python"
+  },
+  "actions": [
+    {
+      "identifier": "route_and_audit",
+      "name": "Calligraphy EDA - 0-DRC KiCad Autorouter & Pre-Flight Audit",
+      "description": "Run a local + cloud pre-flight DFM audit on your KiCad board, route 2L/4L layouts verified post-zone-fill to 0 native KiCad 8/9/10/11 copper DRC errors, and import results safely.",
+      "scopes": [
+        "pcb"
+      ],
+      "entrypoint": "ipc_entry.py",
+      "show-button": true,
+      "icons-light": [
+        "icon_24.png"
+      ],
+      "icons-dark": [
+        "icon_24.png"
+      ]
+    }
+  ]
+}

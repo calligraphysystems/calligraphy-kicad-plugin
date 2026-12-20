@@ -1,12 +1,12 @@
-# Calligraphy EDA - Official KiCad Action Plugin (`PCM` v1.2.1)
+# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.3.0)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com)
-[![KiCad 8/9/10 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010-314cb0?style=for-the-badge)](https://calligraphyeda.com)
+[![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
-**Offline pre-flight audit, 1-click KiCad job submission, and verified 0-open / 0-copper-DRC routing for KiCad 8, KiCad 9, and KiCad 10.**
+**Offline pre-flight audit, 1-click KiCad job submission, and verified 0-open / 0-copper-DRC routing for KiCad 8, KiCad 9, KiCad 10, and KiCad 11.**
 
-Stop losing your weekend fixing airwires and clearance DRC errors after pressing `B` in KiCad. **Calligraphy EDA** ([https://calligraphyeda.com](https://calligraphyeda.com)) routes placed KiCad 8/9/10 boards (`.kicad_pcb` or project `.zip` with `.kicad_pro` / `.kicad_dru`) in clean `45-degree` octilinear copper to **100.0% net completion (`0` unconnected items)** and **`0` native `kicad-cli pcb drc --severity-all` violations** verified after pressing `B` (fresh zone refill). Also available for **Claude Code**, **Cursor**, **OpenAI Codex**, and **Antigravity** via MCP (`https://calligraphyeda.com/api/v1/mcp`).
+Stop losing your weekend fixing airwires and clearance DRC errors after pressing `B` in KiCad. **Calligraphy EDA** ([https://calligraphyeda.com](https://calligraphyeda.com)) routes placed KiCad 8/9/10/11 boards (`.kicad_pcb` or project `.zip` with `.kicad_pro` / `.kicad_dru`) in clean `45-degree` octilinear copper to **100.0% net completion (`0` unconnected items)** and **`0` native `kicad-cli pcb drc --severity-all` violations** verified after pressing `B` (fresh zone refill). Also available for **Claude Code**, **Cursor**, **OpenAI Codex**, and **Antigravity** via MCP (`https://calligraphyeda.com/api/v1/mcp`).
 
 ---
 
@@ -25,9 +25,10 @@ Stop losing your weekend fixing airwires and clearance DRC errors after pressing
 
 ---
 
-## What's New in `v1.2.1`
+## What's New in `v1.3.0`
 
-- **1-Click In-KiCad Job Submission (`Route This Board Now`):** Submit your saved `.kicad_pcb` directly from the KiCad Action Plugin dialog with background progress polling and no manual browser re-upload.
+- **Dual-Path KiCad 11 IPC API (`kipy`) + Legacy SWIG Support:** Runs natively out-of-process over KiCad's modern `kicad-python` (`kipy`) IPC runtime (`plugins/plugin.json` + `plugins/ipc_entry.py` + automatic IPC `revert()` board reload) on KiCad 9/10/11 while keeping the legacy SWIG `ActionPlugin` path intact for KiCad 8/9/10.
+- **1-Click In-KiCad Job Submission (`Route This Board Now`):** Submit your saved `.kicad_pcb` directly from the KiCad Plugin dialog with background progress polling and no manual browser re-upload.
 - **1-Click `OPENHW` Free OSS Fast Path (`2L <= 250` pads):** Eligible boards auto-prefill `OPENHW`, claim the `$0.00` grant, create a timestamped `.kicad_pcb.backup_*`, and extract the routed board ready for `File -> Revert`.
 - **Direct Proof & Checkout Deep-Link:** Paid runs open directly to your completed `350-DPI` proof loupe, `3D` viewer, and Stripe / USDC checkout with zero re-upload.
 
@@ -55,7 +56,7 @@ Stop losing your weekend fixing airwires and clearance DRC errors after pressing
 
 ---
 
-## Installation (KiCad 8, 9 & 10)
+## Installation (KiCad 8, 9, 10 & 11)
 
 ### Option A (Recommended): Native KiCad Plugin & Content Manager (Auto-Updates)
 
