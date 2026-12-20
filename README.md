@@ -33,6 +33,21 @@ Stop losing your weekend fixing airwires and clearance DRC errors after pressing
 
 ---
 
+## Don't Trust Screenshots: Download & Verify Real Routed KiCad Boards
+
+Open any of these 1-click proof bundles (`.kicad_pcb` + companion `.kicad_pro`, clean `45-degree` octilinear copper) in KiCad 8, 9, or 10, press **`B`** to refill all copper zones, and run DRC yourself (`0` opens, `0` copper DRC errors):
+
+| Proof Bundle | Spec | Download |
+| :--- | :--- | :--- |
+| **`trouting_2l_poured`** | `2L`, `135` pads, `1` zone (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/trouting_2l_poured.zip) |
+| **`mars_rover_2l_poured`** | `2L`, `110` pads, `1` zone (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/mars_rover_2l_poured.zip) |
+| **`4l_split_plane_471pad`** | `4L`, `471` pads, `5` zones (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/4l_split_plane_471pad.zip) |
+| **`cc3200_quad_4l_allpour`** | `4L`, `381` pads, `4` zones (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/cc3200_quad_4l_allpour.zip) |
+
+Browse all 6 downloadable bundles and run `python3 verify_drc_zero.py --all` in **[open-pcb-routing-benchmark/verified_proofs](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/tree/main/verified_proofs)**.
+
+---
+
 ## Visual Proof - Routed to `100.0%` Completion & `0` Native KiCad DRC Errors
 
 ### 1. `Karabas-Nano` - 738 Pads, 928 Connections on **2 Copper Layers** (`0` DRC)
