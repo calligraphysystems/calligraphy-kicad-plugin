@@ -10,18 +10,29 @@ Stop losing your weekend fixing airwires and clearance DRC errors after pressing
 
 ---
 
-## Try Your First Board in 3 Steps (`$0` `OPENHW` or `$3` Stripe / Apple Pay)
+## Quickstart: Run Your First `$0 OPENHW` Board Inside KiCad (`pcbnew`)
 
-1. **Install Natively in KiCad PCM (below) or Drop a Board in the Browser:** Visit **[https://calligraphyeda.com](https://calligraphyeda.com)** to test an instant interactive `0`-DRC sample board (`2L Ergonomic Keyboard`, `2L Desk Clock`, or `4L Mixed-Signal Controller`) or upload your placed `.kicad_pcb` / project `.zip` (preserving `.kicad_pro` and `.kicad_dru` rules verbatim, or auto-binding `jlcpcb_4l_fine` / `jlcpcb_2l_std` profiles).
-2. **Inspect Output After Pressing `B` (`File -> Revert` Friendly):** The plugin saves a timestamped `.kicad_pcb.backup_*` beside your project, extracts clean `45-degree` octilinear copper, and verifies `0` opens + `0` copper DRC after refilling all zones.
-3. **Unlock Free or Pay Only on `0/0` Proof:**
-   - **Free Open-Hardware Grant (`OPENHW`):** **`$0.00`** for 2-layer open-hardware boards (`<= 250` pads, no wallet required).
-   - **Stripe Credit Card, Corporate P-Card, Apple Pay, or Base USDC (`x402`):** Starts at **`$3`** (`2L <= 250p`), **`$9`** (`4L <= 300p` or Dense `2L <= 600p`), **`$29`** (`4L 301-600p` + 3D Nodal IR-Drop), or **`$49` (`2L`) / `$149` (`4L`)** Turnkey Fab Bundles.
-   - **Zero-Risk Guarantee:** If a board does not close cleanly to `0` opens and `0` native KiCad copper DRC errors, **`$0` is charged**.
+1. **Install in KiCad Plugin & Content Manager (`PCM`):**
+   - Open **KiCad** -> **Plugin and Content Manager** -> **Manage Repositories** -> **Add (`+`)**
+   - Paste: `https://raw.githubusercontent.com/calligraphysystems/calligraphy-kicad-plugin/main/repository.json`
+   - Install **Calligraphy EDA 0-DRC Autorouter** (auto-updates inside KiCad).
+2. **Open Your Placed Board & Run Offline Pre-Flight:**
+   - Open your saved `.kicad_pcb` (keep companion `.kicad_pro` / `.kicad_dru` in the same folder) in KiCad `pcbnew`.
+   - Click **Tools -> External Plugins -> Calligraphy EDA** to inspect pad counts, layers, fine-pitch packages, and zones offline before uploading anything.
+3. **Click `Route This Board Now` (`$0 OPENHW` or Pay Only on `0/0` Proof):**
+   - **Open-Source 2L (`<= 250` pads):** Code **`OPENHW`** auto-prefills for **`$0.00`** (no card, no wallet).
+   - **Paid 2L/4L Tiers (Stripe Card, Corporate P-Card, Apple Pay, or Base USDC):** **`$3`** (`2L <= 250p`), **`$9`** (`4L <= 300p` or dense `2L <= 600p`), **`$29`** (`4L 301-600p` + 3D Nodal IR-Drop), or **`$49` (`2L`) / `$149` (`4L`)** Turnkey Fab Bundles.
 
-### Current Honest Scope
-- **Supported Today:** 2-layer through-via boards (`<= 600` pads) and validated 4-layer split-plane / QFN designs (`<= 600` pads); `6L+` HDI queues are not open yet.
-- **Locked Copper & RF:** Footprints and pre-routed locked traces stay untouched. Discrete chip-down RF front-ends and high-voltage creepage nets should be pre-routed and locked in KiCad before running.
+### Plain-English Trust & Guarantee
+- **Preserves your exact rules:** Companion `.kicad_pro` and `.kicad_dru` files bind verbatim and come back inside the delivery bundle (`routed.kicad_pro` beside `routed.kicad_pcb`).
+- **Verified `0/0` after pressing `B`:** Every delivered board scores `0` unconnected items and `0` native `kicad-cli pcb drc --severity-all` copper errors after a fresh zone refill.
+- **`$0` charged if it does not close:** If a board fails to hit `0/0`, you pay `$0`.
+- **Safe local rollback & IP privacy:** Saves a timestamped `.kicad_pcb.backup_*` for instant `File -> Revert`, and purges private design files after delivery (your IP stays untouched).
+
+### Current Honest Scope & Limits
+- **Supported today:** KiCad 8/9/10/11, `2L` and `4L` through-via boards (`<= 600` pads), clean `45-degree` octilinear copper (`6L+` HDI queues are not open yet).
+- **Verified real-world benchmark rates:** `5/6` on real-world 4L `Easyduino` boards, `19/20` (`20/20` baseline) on `PCBench Tier T`, and `3/15` on extreme `Tier D` torture fixtures.
+- **Locked copper & RF:** Footprints and locked pre-routed traces stay untouched. Pre-route and lock discrete chip-down RF front-ends and high-voltage creepage nets before running.
 
 ---
 
@@ -34,18 +45,18 @@ Stop losing your weekend fixing airwires and clearance DRC errors after pressing
 
 ---
 
-## Don't Trust Screenshots: Download & Verify Real Routed KiCad Boards
+## Don't Trust Screenshots: Download & Verify 12 Real Routed KiCad Boards
 
-Open any of these 1-click proof bundles (`.kicad_pcb` + companion `.kicad_pro`, clean `45-degree` octilinear copper) in KiCad 8, 9, or 10, press **`B`** to refill all copper zones, and run DRC yourself (`0` opens, `0` copper DRC errors):
+Open any of our **12 verified 4-Gate proof bundles** (`6` 4-layer + `6` 2-layer, `.kicad_pcb` + exact `.kicad_pro`, clean `45-degree` octilinear copper) in KiCad 8, 9, or 10, press **`B`** to refill all copper zones, and run DRC yourself (`0` opens, `0` copper DRC errors):
 
 | Proof Bundle | Spec | Download |
 | :--- | :--- | :--- |
-| **`trouting_2l_poured`** | `2L`, `135` pads, `1` zone (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/trouting_2l_poured.zip) |
-| **`mars_rover_2l_poured`** | `2L`, `110` pads, `1` zone (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/mars_rover_2l_poured.zip) |
+| **`pocketbone_4l_sbc`** | `4L`, `611` pads (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/pocketbone_4l_sbc.zip) |
 | **`4l_split_plane_471pad`** | `4L`, `471` pads, `5` zones (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/4l_split_plane_471pad.zip) |
-| **`cc3200_quad_4l_allpour`** | `4L`, `381` pads, `4` zones (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/cc3200_quad_4l_allpour.zip) |
+| **`easyduino_atmega_4l`** | `4L`, `186` pads, `9` zones (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/easyduino_atmega_4l.zip) |
+| **`trouting_2l_poured`** | `2L`, `135` pads, `1` zone (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/trouting_2l_poured.zip) |
 
-Browse all 6 downloadable bundles and run `python3 verify_drc_zero.py --all` in **[open-pcb-routing-benchmark/verified_proofs](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/tree/main/verified_proofs)**.
+Browse all 12 boards with Copper/3D toggles at **[calligraphyeda.com/benchmarks](https://calligraphyeda.com/benchmarks)** or clone and run `python3 verify_drc_zero.py --all` in **[open-pcb-routing-benchmark](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark)**.
 
 ---
 
