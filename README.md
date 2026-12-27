@@ -4,35 +4,40 @@
 [![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
-**Offline pre-flight audit, 1-click KiCad job submission, and verified 0-open / 0-copper-DRC routing for KiCad 8, KiCad 9, KiCad 10, and KiCad 11.**
+## Drop Your Placed KiCad Board. Get Back Routed Copper That Passes Native KiCad DRC - Or Pay $0.
 
-Stop losing your weekend fixing airwires and clearance DRC errors after pressing `B` in KiCad. **Calligraphy EDA** ([https://calligraphyeda.com](https://calligraphyeda.com)) routes placed KiCad 8/9/10/11 boards (`.kicad_pcb` or project `.zip` with `.kicad_pro` / `.kicad_dru`) in clean `45-degree` octilinear copper to **100.0% net completion (`0` unconnected items)** and **`0` native `kicad-cli pcb drc --severity-all` violations** verified after pressing `B` (fresh zone refill). Also available for **Claude Code**, **Cursor**, **OpenAI Codex**, and **Antigravity** via MCP (`https://calligraphyeda.com/api/v1/mcp`).
+You finished the schematic and placed every part in KiCad 8, 9, 10, or 11. Stop losing two evenings hand-routing airwires or cleaning up clearance errors after pressing `B`.
 
----
+This plugin runs a local pre-flight check, saves a timestamped `.kicad_pcb.backup_*` beside your project, and sends your placed board to **[calligraphyeda.com](https://calligraphyeda.com)**. You get back clean 45-degree copper checked with a fresh KiCad zone refill and native `XDG_DATA_HOME=/tmp kicad-cli pcb drc --severity-all` - without local Java plugins or Specctra export glitches.
 
-## Quickstart: Run Your First `$0 OPENHW` Board Inside KiCad (`pcbnew`)
+### How It Works in 3 Steps
 
-1. **Install in KiCad Plugin & Content Manager (`PCM`):**
-   - Open **KiCad** -> **Plugin and Content Manager** -> **Manage Repositories** -> **Add (`+`)**
-   - Paste: `https://raw.githubusercontent.com/calligraphysystems/calligraphy-kicad-plugin/main/repository.json`
-   - Install **Calligraphy EDA 0-DRC Autorouter** (auto-updates inside KiCad).
-2. **Open Your Placed Board & Run Offline Pre-Flight:**
-   - Open your saved `.kicad_pcb` (keep companion `.kicad_pro` / `.kicad_dru` in the same folder) in KiCad `pcbnew`.
-   - Click **Tools -> External Plugins -> Calligraphy EDA** to inspect pad counts, layers, fine-pitch packages, and zones offline before uploading anything.
-3. **Click `Route This Board Now` (`$0 OPENHW` or Pay Only on `0/0` Proof):**
-   - **Open-Source 2L (`<= 250` pads):** Code **`OPENHW`** auto-prefills for **`$0.00`** (no card, no wallet).
-   - **Paid 2L/4L Tiers (Stripe Card, Corporate P-Card, Apple Pay, or Base USDC):** **`$3`** (`2L <= 250p`), **`$9`** (`4L <= 300p` or dense `2L <= 600p`), **`$29`** (`4L 301-600p` + 3D Nodal IR-Drop), or **`$49` (`2L`) / `$149` (`4L`)** Turnkey Fab Bundles.
+1. **Submit from KiCad or the browser.** Install via KiCad PCM below and click **Route This Board Now**, or upload your `.kicad_pcb` / project `.zip` at **[calligraphyeda.com](https://calligraphyeda.com)**. No account required.
+2. **Wait 15 to 60 minutes.** Footprints stay pinned at `0.00000 mm` drift, `.kicad_pro` / `.kicad_dru` rules bind verbatim, zones refill cleanly, and native KiCad DRC checks every connection.
+3. **Inspect the proof, then pay only if it is clean.**
+   - **`OPENHW` Free Grant:** **`$0`** for 2-layer open-hardware boards (`<= 250` pads, no card or wallet).
+   - **Routed Copper (`.kicad_pcb` + backup):** **`$3`** (2L `<= 250` pads), **`$9`** (4L `<= 300` pads or 2L 251-600 pads), **`$29`** (4L 301-600 pads + 3D nodal IR-drop).
+   - **Turnkey Fab + 30-Day ECO:** **`$49`** (2L) / **`$149`** (4L) with Gerbers, Excellon drills, IPC-D-356, JLCPCB BOM/CPL, and 3D power/return-path report.
+   - **Zero-risk rule:** If a board does not close to `0` opens and `0` native KiCad copper DRC errors, **`$0` is charged**.
 
-### Plain-English Trust & Guarantee
-- **Preserves your exact rules:** Companion `.kicad_pro` and `.kicad_dru` files bind verbatim and come back inside the delivery bundle (`routed.kicad_pro` beside `routed.kicad_pcb`).
-- **Verified `0/0` after pressing `B`:** Every delivered board scores `0` unconnected items and `0` native `kicad-cli pcb drc --severity-all` copper errors after a fresh zone refill.
-- **`$0` charged if it does not close:** If a board fails to hit `0/0`, you pay `$0`.
-- **Safe local rollback & IP privacy:** Saves a timestamped `.kicad_pcb.backup_*` for instant `File -> Revert`, and purges private design files after delivery (your IP stays untouched).
+### Honest Scope & Three Common Questions
 
-### Current Honest Scope & Limits
-- **Supported today:** KiCad 8/9/10/11, `2L` and `4L` through-via boards (`<= 600` pads), clean `45-degree` octilinear copper (`6L+` HDI queues are not open yet).
-- **Verified real-world benchmark rates:** `5/6` on real-world 4L `Easyduino` boards, `19/20` (`20/20` baseline) on `PCBench Tier T`, and `3/15` on extreme `Tier D` torture fixtures.
-- **Locked copper & RF:** Footprints and locked pre-routed traces stay untouched. Pre-route and lock discrete chip-down RF front-ends and high-voltage creepage nets before running.
+- **Supported today:** 2-layer through-via boards (`<= 600` pads) and 4-layer split-plane / QFN designs (`<= 600` pads). Boards over 4 layers or 600 pads belong in the Phase 2 early-access queue at `calligraphysystems.com`. Curved-arc traces are not included. Lock pre-routed discrete RF front-ends and high-voltage creepage traces before running.
+- **Does it still pass after pressing `B` in KiCad?** Yes - every board is refilled and checked with `kicad-cli pcb drc --severity-all` before you pay.
+- **Will it move my parts or break my project?** No - `0.00000 mm` footprint drift on placed boards, verbatim rule binding on `.zip` uploads, and a timestamped `.kicad_pcb.backup_*` ready for `File -> Revert`.
+- **What happens to my private files?** No account system, no training on customer boards, and automatic deletion after download (or within 24 hours) with a cryptographic deletion receipt.
+
+### Download & Verify Real Routed KiCad Boards Right Now
+
+Open any bundle below in KiCad 8, 9, or 10, press `Ctrl+B` then `B`, and run DRC yourself (`0` opens, `0` copper DRC):
+
+| Proof Bundle | Spec | Download |
+| :--- | :--- | :--- |
+| **`trouting_2l_poured`** | 2L, 135 pads, 1 zone (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/trouting_2l_poured.zip) |
+| **`4l_split_plane_471pad`** | 4L, 471 pads, 5 zones (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/4l_split_plane_471pad.zip) |
+| **`openhardware_exg_shield_4l`** | 4L mixed-signal shield, 548 pads (`0` opens / `0` Cu DRC, `CERN OHL v1.2`) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/openhardware_exg_shield_4l.zip) |
+
+Browse all **25 verified Proof Wall boards (`14x 4L + 11x 2L`, `9` poured planes, `5/6` public Easyduino)** at [calligraphyeda.com/benchmarks](https://calligraphyeda.com/benchmarks) or run `python3 verify_drc_zero.py --all` in **[open-pcb-routing-benchmark](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark)**.
 
 ---
 
@@ -42,21 +47,6 @@ Stop losing your weekend fixing airwires and clearance DRC errors after pressing
 - **1-Click In-KiCad Job Submission (`Route This Board Now`):** Submit your saved `.kicad_pcb` directly from the KiCad Plugin dialog with background progress polling and no manual browser re-upload.
 - **1-Click `OPENHW` Free OSS Fast Path (`2L <= 250` pads):** Eligible boards auto-prefill `OPENHW`, claim the `$0.00` grant, create a timestamped `.kicad_pcb.backup_*`, and extract the routed board ready for `File -> Revert`.
 - **Direct Proof & Checkout Deep-Link:** Paid runs open directly to your completed `350-DPI` proof loupe, `3D` viewer, and Stripe / USDC checkout with zero re-upload.
-
----
-
-## Don't Trust Screenshots: Download & Verify 12 Real Routed KiCad Boards
-
-Open any of our **12 verified 4-Gate proof bundles** (`6` 4-layer + `6` 2-layer, `.kicad_pcb` + exact `.kicad_pro`, clean `45-degree` octilinear copper) in KiCad 8, 9, or 10, press **`B`** to refill all copper zones, and run DRC yourself (`0` opens, `0` copper DRC errors):
-
-| Proof Bundle | Spec | Download |
-| :--- | :--- | :--- |
-| **`pocketbone_4l_sbc`** | `4L`, `611` pads (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/pocketbone_4l_sbc.zip) |
-| **`4l_split_plane_471pad`** | `4L`, `471` pads, `5` zones (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/4l_split_plane_471pad.zip) |
-| **`easyduino_atmega_4l`** | `4L`, `186` pads, `9` zones (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/easyduino_atmega_4l.zip) |
-| **`trouting_2l_poured`** | `2L`, `135` pads, `1` zone (`0` opens / `0` Cu DRC) | [Download `.zip`](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark/raw/main/verified_proofs/trouting_2l_poured.zip) |
-
-Browse all 12 boards with Copper/3D toggles at **[calligraphyeda.com/benchmarks](https://calligraphyeda.com/benchmarks)** or clone and run `python3 verify_drc_zero.py --all` in **[open-pcb-routing-benchmark](https://github.com/calligraphysystems-admin/open-pcb-routing-benchmark)**.
 
 ---
 
@@ -74,11 +64,11 @@ Browse all 12 boards with Copper/3D toggles at **[calligraphyeda.com/benchmarks]
 | :---: | :---: |
 | ![Decelerator-4030 908 Pads 0-DRC Copper Proof](assets/decelerator4030_908pads_0drc_copper.png) | ![Decelerator-4030 908 Pads 3D View](assets/decelerator4030_908pads_0drc_3d.png) |
 
-### 3. `Teensy MCU Breakout` - Mixed-Pitch Signal Integrity & Ground Return Continuity (`0` DRC)
+### 3. `OpenHardwareExG Shield` - 548 Pads, 4-Layer Mixed-Signal (`CERN OHL v1.2`, `0` DRC)
 
-| 350-DPI Routed Copper Proof | Raytraced 3D Board Verification |
+| 2x Vector Routed Copper Proof | Studio 3D Board Verification (`1920x1080`) |
 | :---: | :---: |
-| ![Teensy MCU Breakout 0-DRC Copper Proof](assets/teensy_mcu_breakout_0drc_copper.png) | ![Teensy MCU Breakout 3D View](assets/teensy_mcu_breakout_0drc_3d.png) |
+| ![OpenHardwareExG Shield 4L 548 Pads 0-DRC Copper Proof](https://raw.githubusercontent.com/calligraphysystems-admin/open-pcb-routing-benchmark/main/verified_proofs/openhardware_exg_shield_4l/openhardware_exg_shield_4l_copper.png) | ![OpenHardwareExG Shield 4L 548 Pads 3D View](https://raw.githubusercontent.com/calligraphysystems-admin/open-pcb-routing-benchmark/main/verified_proofs/openhardware_exg_shield_4l/openhardware_exg_shield_4l_3d.png) |
 
 ---
 
@@ -116,7 +106,7 @@ Then open **KiCad PCB Editor (`pcbnew`)** -> **Tools** -> **External Plugins** -
 ### Option C: Headless CLI / Claude Code & Cursor MCP Integration
 
 Building hardware with **Claude Code**, **Cursor**, **OpenAI Codex**, or **Antigravity**? See our companion open-source MCP repository:
-- **[github.com/calligraphysystems-admin/vibe-hardware-mcp](https://github.com/calligraphysystems-admin/vibe-hardware-mcp)**
+- **[github.com/calligraphysystems/vibe-hardware-mcp](https://github.com/calligraphysystems/vibe-hardware-mcp)**
 - **Agent Discovery (`llms.txt`)**: [https://calligraphyeda.com/llms.txt](https://calligraphyeda.com/llms.txt)
 - **MCP Manifest**: [https://calligraphyeda.com/api/v1/mcp/manifest](https://calligraphyeda.com/api/v1/mcp/manifest)
 
