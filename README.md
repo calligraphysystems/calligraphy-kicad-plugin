@@ -1,18 +1,18 @@
 # Calligraphy EDA - Official KiCad Plugin (`PCM` v1.3.0)
 
-[![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com)
-[![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com)
+[![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com/route)
+[![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com/route)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
 ## Drop Your Placed KiCad Board. Get Back Routed Copper That Passes Native KiCad DRC - Or Pay $0.
 
 You finished the schematic and placed every part in KiCad 8, 9, 10, or 11. Stop losing two evenings hand-routing airwires or cleaning up clearance errors after pressing `B`.
 
-This plugin runs a local pre-flight check, saves a timestamped `.kicad_pcb.backup_*` beside your project, and sends your placed board to **[calligraphyeda.com](https://calligraphyeda.com)**. You get back clean 45-degree copper checked with a fresh KiCad zone refill and native `XDG_DATA_HOME=/tmp kicad-cli pcb drc --severity-all` - without local Java plugins or Specctra export glitches.
+This plugin runs a local pre-flight check, saves a timestamped `.kicad_pcb.backup_*` beside your project, and sends your placed board to **[calligraphyeda.com/route](https://calligraphyeda.com/route)**. You get back clean 45-degree copper checked with a fresh KiCad zone refill and native `XDG_DATA_HOME=/tmp kicad-cli pcb drc --severity-all` - without local Java plugins or Specctra export glitches.
 
 ### How It Works in 3 Steps
 
-1. **Submit from KiCad or the browser.** Install via KiCad PCM below and click **Route This Board Now**, or upload your `.kicad_pcb` / project `.zip` at **[calligraphyeda.com](https://calligraphyeda.com)**. No account required.
+1. **Submit from KiCad or the browser.** Install via KiCad PCM below and click **Route This Board Now**, or upload your `.kicad_pcb` / project `.zip` at **[calligraphyeda.com/route](https://calligraphyeda.com/route)**. No account required.
 2. **Wait 15 to 60 minutes.** Footprints stay pinned at `0.00000 mm` drift, `.kicad_pro` / `.kicad_dru` rules bind verbatim, zones refill cleanly, and native KiCad DRC checks every connection.
 3. **Inspect the proof, then pay only if it is clean.**
    - **`OPENHW` Free Grant:** **`$0`** for 2-layer open-hardware boards (`<= 250` pads, no card or wallet).
