@@ -15,9 +15,11 @@ This plugin runs a local pre-flight check, saves a timestamped `.kicad_pcb.backu
 1. **Submit from KiCad or the browser.** Install via KiCad PCM below and click **Route This Board Now**, or upload your `.kicad_pcb` / project `.zip` at **[calligraphyeda.com/route](https://calligraphyeda.com/route)**. No account required.
 2. **Wait 15 to 60 minutes.** Footprints stay pinned at `0.00000 mm` drift, `.kicad_pro` / `.kicad_dru` rules bind verbatim, zones refill cleanly, and native KiCad DRC checks every connection.
 3. **Inspect the proof, then pay only if it is clean.**
-   - **`OPENHW` Free Grant:** **`$0`** for 2-layer open-hardware boards (`<= 250` pads, no card or wallet).
-   - **Routed Copper (`.kicad_pcb` + backup):** **`$3`** (2L `<= 250` pads), **`$9`** (4L `<= 300` pads or 2L 251-600 pads), **`$29`** (4L 301-600 pads + 3D nodal IR-drop).
-   - **Turnkey Fab + 30-Day ECO:** **`$49`** (2L) / **`$149`** (4L) with Gerbers, Excellon drills, IPC-D-356, JLCPCB BOM/CPL, and 3D power/return-path report.
+   - **`OPENHW` Free Grant:** **`$0`** for 2-layer open-hardware boards (`<= 250` pads, public OSI repo link required).
+   - **Self-Serve Copper (`.kicad_pcb` + backup):** **`$19-$49`** (`2L-4L <= 600` pads; optional flat `+$29` 30-day ECO).
+   - **4L Turnkey Fab + 30-Day ECO:** **`$149-$295`** (full fab bundle + 30-day ECO; standalone flat `+$59` ECO).
+   - **Pre-Flight-Qualified 6L-8L Auto:** **`$495-$1,495`** (`<= 1,300` pads; flat `+$149` ECO).
+   - **Out-of-Envelope / High-Layer:** **`$1,495+`** Concierge (dense/fine-pitch) | **`10L-16L`** Scoped Directly.
    - **Zero-risk rule:** If a board does not close to `0` opens and `0` native KiCad copper DRC errors, **`$0` is charged**.
 
 ### Honest Scope & Three Common Questions

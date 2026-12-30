@@ -126,9 +126,9 @@ class TestPluginV120(unittest.TestCase):
         )
         self.assertIn("OPENHW", txt_explicit)
         self.assertIn("2L <= 250 pads", txt_explicit)
-        self.assertIn("$3", txt_explicit)
-        self.assertIn("$9", txt_explicit)
-        self.assertIn("$29", txt_explicit)
+        self.assertIn("$19-$49", txt_explicit)
+        self.assertIn("$149-$295", txt_explicit)
+        self.assertIn("$495-$1,495", txt_explicit)
         self.assertIn("route_2l_micro", txt_explicit)
 
         # Fallback when openhw_eligible is None: 250 pads eligible, 251 rejected

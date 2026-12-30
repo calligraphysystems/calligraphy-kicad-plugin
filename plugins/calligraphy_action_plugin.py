@@ -1,5 +1,5 @@
 """
-Calligraphy EDA — Official KiCad 8/9/10/11 Plugin (PCM) v1.3.0
+Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.3.0
 Dual-Path IPC API (kipy for KiCad 9/10/11) & Legacy SWIG Fallback (KiCad 8/9/10)
 Local Pre-Flight Board Audit, Live DFM Quote & 0-DRC Routing Bridge
 https://calligraphyeda.com
@@ -622,7 +622,7 @@ def build_portal_job_url(job_id: str, download_token: str) -> str:
 def format_report_text(board_path: str, local_stats: dict, quote: dict | None, error_msg: str = "") -> str:
     """Format a clear, pure-EE engineering summary for display inside KiCad."""
     lines = [
-        f"Calligraphy EDA — KiCad Pre-Flight Audit (v{PLUGIN_VERSION})",
+        f"Calligraphy EDA - KiCad Pre-Flight Audit (v{PLUGIN_VERSION})",
         "=" * 58,
         f"Board File : {os.path.basename(board_path)}",
     ]
@@ -652,8 +652,8 @@ def format_report_text(board_path: str, local_stats: dict, quote: dict | None, e
             "Live Pre-Flight & DFM Check:",
             f"  Intake Status : {intake}",
             f"  Detected Scope: {layers}L | {p_tot} total pads | {p_unr} unrouted pads",
-            f"  Matched Tier  : {sku} ({price_s} — charged ONLY on 100% completion & 0 copper DRC)",
-            "  Co-Processor  : $3 (2L <= 250 pads) | $9 (4L <= 300 pads) | $29 (4L 301-600 pads)",
+            f"  Matched Tier  : {sku} ({price_s} - charged ONLY on 100% completion & 0 copper DRC)",
+            "  Rate Card     : $19-$49 copper (2L-4L <= 600p) | $149-$295 4L turnkey | $495-$1,495 6L-8L auto | $1,495+ Concierge",
         ]
 
         dfm = quote.get("free_instant_dfm_audit") or {}
@@ -677,7 +677,7 @@ def format_report_text(board_path: str, local_stats: dict, quote: dict | None, e
         if openhw_ok:
             lines.append("")
             lines.append(
-                "  Open-Hardware Grant: ELIGIBLE for $0.00 OPENHW (2L <= 250 pads) — "
+                "  Open-Hardware Grant: ELIGIBLE for $0.00 OPENHW (2L <= 250 pads, public OSI repo link required) - "
                 "use code OPENHW below for 1-click auto-import."
             )
     elif error_msg:
@@ -729,7 +729,7 @@ def import_routed_file_safely(current_board_path: str, source_path: str, ipc_boa
 if wx is not None:
     class _CalligraphyDialog(wx.Dialog):
         def __init__(self, parent, report_text: str, board_path: str, quote: dict | None = None, ipc_board=None):
-            super().__init__(parent, title="Calligraphy EDA — KiCad Pre-Flight & 0-DRC Routing", size=(680, 620))
+            super().__init__(parent, title="Calligraphy EDA - KiCad Pre-Flight & 0-DRC Routing", size=(680, 620))
             self.board_path = board_path
             self.quote = quote
             self.ipc_board = ipc_board
@@ -860,9 +860,9 @@ if wx is not None:
                 if open_url:
                     webbrowser.open(open_url)
                 if info_msg:
-                    wx.MessageBox(info_msg, "Calligraphy EDA — Routing Complete", wx.OK | wx.ICON_INFORMATION)
+                    wx.MessageBox(info_msg, "Calligraphy EDA - Routing Complete", wx.OK | wx.ICON_INFORMATION)
                 elif warn_msg:
-                    wx.MessageBox(warn_msg, "Calligraphy EDA — Notice", wx.OK | wx.ICON_WARNING)
+                    wx.MessageBox(warn_msg, "Calligraphy EDA - Notice", wx.OK | wx.ICON_WARNING)
             except RuntimeError:
                 pass
 
@@ -871,14 +871,14 @@ if wx is not None:
             if "@" not in email or "." not in email:
                 wx.MessageBox(
                     "Please enter a valid engineering email address.",
-                    "Calligraphy EDA — Email Required",
+                    "Calligraphy EDA - Email Required",
                     wx.OK | wx.ICON_WARNING,
                 )
                 return
             if not self.chk_terms.GetValue():
                 wx.MessageBox(
                     "Please accept Calligraphy EDA Terms and confirm this board is commercial/non-ITAR.",
-                    "Calligraphy EDA — Confirmation Required",
+                    "Calligraphy EDA - Confirmation Required",
                     wx.OK | wx.ICON_WARNING,
                 )
                 return
@@ -922,7 +922,7 @@ if wx is not None:
                 if not job_id or not download_token:
                     raise RuntimeError("Foundry API response missing job_id or download_token.")
 
-                self._set_status(f"Job {job_id} queued — polling synthesis progress...")
+                self._set_status(f"Job {job_id} queued - polling synthesis progress...")
                 transient_errors = 0
                 while not self._cancelled:
                     try:
@@ -973,7 +973,7 @@ if wx is not None:
 
                 portal_url = build_portal_job_url(job_id, download_token)
                 if promo_code.strip().upper() == "OPENHW":
-                    self._set_status("Routing complete (0 DRC) — claiming OPENHW grant & downloading ZIP...")
+                    self._set_status("Routing complete (0 DRC) - claiming OPENHW grant & downloading ZIP...")
                     fd, tmp_zip = tempfile.mkstemp(prefix="calligraphy_", suffix=".zip")
                     os.close(fd)
                     try:
@@ -999,7 +999,7 @@ if wx is not None:
                         self._set_status(msg)
                         wx.CallAfter(self._finish_worker_ui, True, portal_url, "", msg)
                 else:
-                    self._set_status("Routing complete (0 DRC) — opening Calligraphy Portal...")
+                    self._set_status("Routing complete (0 DRC) - opening Calligraphy Portal...")
                     wx.CallAfter(self._finish_worker_ui, True, portal_url, "", "")
             except Exception as exc:
                 err_txt = f"Routing failed: {exc}"
@@ -1020,7 +1020,7 @@ if wx is not None:
                     return
                 ok, msg = import_routed_file_safely(self.board_path, dlg.GetPath(), ipc_board=self.ipc_board)
                 icon = wx.ICON_INFORMATION if ok else wx.ICON_ERROR
-                wx.MessageBox(msg, "Calligraphy EDA — Import Routed Board", wx.OK | icon)
+                wx.MessageBox(msg, "Calligraphy EDA - Import Routed Board", wx.OK | icon)
 
 def _notify_user_message(title: str, message: str, is_warning: bool = False) -> None:
     """Display an informational or warning message via wx (when installed) or tkinter/stdout."""
@@ -1057,7 +1057,7 @@ def run_ipc_plugin(kicad_client=None, show_ui: bool = True) -> dict:
     if not board_path or not os.path.isfile(board_path):
         msg = "Please save your .kicad_pcb file to disk first before running Calligraphy EDA."
         if show_ui:
-            _notify_user_message("Calligraphy EDA — Save Board Required", msg)
+            _notify_user_message("Calligraphy EDA - Save Board Required", msg)
         return {"ok": False, "error": "BOARD_NOT_SAVED", "board_path": board_path}
 
     local_stats = analyze_board_locally(board, backend="ipc")
@@ -1076,7 +1076,7 @@ def run_ipc_plugin(kicad_client=None, show_ui: bool = True) -> dict:
             dlg.ShowModal()
             dlg.Destroy()
         else:
-            _notify_user_message("Calligraphy EDA — Pre-Flight Audit", report)
+            _notify_user_message("Calligraphy EDA - Pre-Flight Audit", report)
             webbrowser.open(f"{FOUNDRY_BASE_URL}/?utm_source=kicad_ipc_plugin")
 
     return {
@@ -1093,7 +1093,7 @@ def run_ipc_plugin(kicad_client=None, show_ui: bool = True) -> dict:
 if pcbnew is not None:
     class CalligraphyRouteActionPlugin(pcbnew.ActionPlugin):
         def defaults(self):
-            self.name = "Calligraphy EDA — 0-DRC KiCad Autorouter & Pre-Flight Audit"
+            self.name = "Calligraphy EDA - 0-DRC KiCad Autorouter & Pre-Flight Audit"
             self.category = "Routing & Manufacturing"
             self.description = (
                 "Run a local + cloud pre-flight DFM audit on your KiCad board, route 2L/4L layouts "
@@ -1110,7 +1110,7 @@ if pcbnew is not None:
                 if wx:
                     wx.MessageBox(
                         "Please save your .kicad_pcb file to disk first before running Calligraphy EDA.",
-                        "Calligraphy EDA — Save Board Required",
+                        "Calligraphy EDA - Save Board Required",
                         wx.OK | wx.ICON_INFORMATION,
                     )
                 return
