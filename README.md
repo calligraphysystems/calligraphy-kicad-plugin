@@ -52,17 +52,17 @@ Browse all **25 verified Proof Wall boards (`14x 4L + 11x 2L`, `9` poured planes
 
 ## Visual Proof - Routed to `100.0%` Completion & `0` Native KiCad DRC Errors
 
-### 1. `Karabas-Nano` - 738 Pads, 928 Connections on **2 Copper Layers** (`0` DRC)
+### 1. `Easyduino RP2040` - 4-Layer Mixed-Signal Carrier (`CERN-OHL-P-2.0`, `0` DRC)
 
-| 350-DPI Routed Copper Proof (`F.Cu` + `B.Cu`) | Raytraced 3D Board Verification |
+| 2x Vector Routed Copper Proof | Studio 3D Board Verification (`1920x1080`) |
 | :---: | :---: |
-| ![Karabas-Nano 2-Layer 738 Pads 0-DRC Copper Proof](assets/karabas_nano_2layer_738pads_0drc_copper.png) | ![Karabas-Nano 2-Layer 738 Pads 3D View](assets/karabas_nano_2layer_738pads_0drc_3d.png) |
+| ![Easyduino RP2040 4L 0-DRC Copper Proof](https://raw.githubusercontent.com/calligraphysystems-admin/open-pcb-routing-benchmark/main/verified_proofs/easyduino_rp2040_4l/easyduino_rp2040_4l_copper.png) | ![Easyduino RP2040 4L 3D View](https://raw.githubusercontent.com/calligraphysystems-admin/open-pcb-routing-benchmark/main/verified_proofs/easyduino_rp2040_4l/easyduino_rp2040_4l_3d.png) |
 
-### 2. `Decelerator-4030` - 908 Pads, High-Density Multi-Layer Breakouts (`0` DRC)
+### 2. `DSP-ADAU1452` - 4-Layer SigmaDSP Audio Processor (`TAPR OHL v1.0`, `0` DRC)
 
-| 350-DPI Routed Copper Proof | Raytraced 3D Board Verification |
+| 2x Vector Routed Copper Proof | Studio 3D Board Verification (`1920x1080`) |
 | :---: | :---: |
-| ![Decelerator-4030 908 Pads 0-DRC Copper Proof](assets/decelerator4030_908pads_0drc_copper.png) | ![Decelerator-4030 908 Pads 3D View](assets/decelerator4030_908pads_0drc_3d.png) |
+| ![DSP-ADAU1452 4L 0-DRC Copper Proof](https://raw.githubusercontent.com/calligraphysystems-admin/open-pcb-routing-benchmark/main/verified_proofs/dsp_adau1452_audio/dsp_adau1452_audio_copper.png) | ![DSP-ADAU1452 4L 3D View](https://raw.githubusercontent.com/calligraphysystems-admin/open-pcb-routing-benchmark/main/verified_proofs/dsp_adau1452_audio/dsp_adau1452_audio_3d.png) |
 
 ### 3. `OpenHardwareExG Shield` - 548 Pads, 4-Layer Mixed-Signal (`CERN OHL v1.2`, `0` DRC)
 
