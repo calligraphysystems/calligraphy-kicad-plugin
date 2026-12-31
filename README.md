@@ -1,4 +1,4 @@
-# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.3.0)
+# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.0)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com/route)
 [![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com/route)
@@ -27,7 +27,7 @@ This plugin runs a local pre-flight check, saves a timestamped `.kicad_pcb.backu
 - **Supported today:** 2-layer through-via boards (`<= 600` pads) and 4-layer split-plane / QFN designs (`<= 600` pads). Boards over 4 layers or 600 pads belong in the Phase 2 early-access queue at `calligraphysystems.com`. Curved-arc traces are not included. Lock pre-routed discrete RF front-ends and high-voltage creepage traces before running.
 - **Does it still pass after pressing `B` in KiCad?** Yes - every board is refilled and checked with `kicad-cli pcb drc --severity-all` before you pay.
 - **Will it move my parts or break my project?** No - `0.00000 mm` footprint drift on placed boards, verbatim rule binding on `.zip` uploads, and a timestamped `.kicad_pcb.backup_*` ready for `File -> Revert`.
-- **What happens to my private files?** No account system, no training on customer boards, and automatic deletion after download (or within 24 hours) with a cryptographic deletion receipt.
+- **What happens to my private files?** Zero network calls on launch, zero plugin telemetry, and **Blind-Copper Mode** is enabled by default. Keep `.kicad_sch` offline: our auditable MIT scrubber (`plugins/calligraphy_scrubber.py`) strips MPNs, BOM values, silkscreen, title blocks, and 3D model paths locally, pseudonymizes net names across `.kicad_pcb`/`.kicad_pro`/`.kicad_dru`, lets you inspect the exact outbound bytes before sending, and re-hydrates returned copper locally. Server-side, jobs have no user accounts, zero AI training, and auto-purge after download or within 24 hours. See [calligraphyeda.com/security](https://calligraphyeda.com/security) and the [pre-signed Mutual NDA (PDF)](https://calligraphyeda.com/legal/nda.pdf).
 
 ### Download & Verify Real Routed KiCad Boards Right Now
 
@@ -43,7 +43,20 @@ Browse all **25 verified Proof Wall boards (`14x 4L + 11x 2L`, `9` poured planes
 
 ---
 
-## What's New in `v1.3.0`
+## What's New in `v1.4.0`
+
+- **MIT Client-Side Blind-Copper IP Scrubber (`plugins/calligraphy_scrubber.py`):** Zero-dependency S-expression scrubber that runs 100% offline before anything leaves your laptop. Never reads `.kicad_sch`, strips title blocks, silkscreen/fab/user text, MPNs, BOM values, and 3D model paths, and pseudonymizes net names, custom netclasses, and reference designators consistently across `.kicad_pcb`, `.kicad_pro` (materializing `netclass_patterns`), and `.kicad_dru` while preserving `_P`/`_N` diff-pair suffixes and ground/power zone bindings.
+- **Exact Outbound Byte Inspector (Offline):** Preview the exact anonymized payload, byte count, stripped-item counts, and any `.kicad_dru` warnings before clicking Send.
+- **Zero-Network Launch & Local Re-Hydration:** Opening the plugin makes **0 outbound network calls** and sends **0 telemetry**. Returned copper (`segment`, `via`, `arc`) merges back into your untouched original `.kicad_pcb` locally (`0.000000 mm` drift check + timestamped `.backup_*`) ready for `B` zone refill and native KiCad DRC.
+- **Standalone CLI:**
+  ```bash
+  python3 plugins/calligraphy_scrubber.py preflight my_board.kicad_pcb
+  python3 plugins/calligraphy_scrubber.py inspect   my_board.kicad_pcb
+  python3 plugins/calligraphy_scrubber.py scrub     my_board.kicad_pcb --out-dir ./scrubbed_out
+  python3 plugins/calligraphy_scrubber.py rehydrate my_board.kicad_pcb ./routed.kicad_pcb ./scrubbed_out/scrub_map.json --out ./my_board_routed.kicad_pcb
+  ```
+
+## Previous Release (`v1.3.0`)
 
 - **Dual-Path KiCad 11 IPC API (`kipy`) + Legacy SWIG Support:** Runs natively out-of-process over KiCad's modern `kicad-python` (`kipy`) IPC runtime (`plugins/plugin.json` + `plugins/ipc_entry.py` + automatic IPC `revert()` board reload) on KiCad 9/10/11 while keeping the legacy SWIG `ActionPlugin` path intact for KiCad 8/9/10.
 - **1-Click In-KiCad Job Submission (`Route This Board Now`):** Submit your saved `.kicad_pcb` directly from the KiCad Plugin dialog with background progress polling and no manual browser re-upload.

@@ -286,8 +286,17 @@ class TestPluginIpcKipyDualPath(unittest.TestCase):
                 "final_price_usd": 3.0,
                 "openhw_eligible": True,
             }
+            # Default launch MUST make ZERO network calls (czakon zero-plugin-telemetry rule)
+            with mock.patch.object(plugin.urllib.request, "urlopen", side_effect=AssertionError("Unexpected network call on launch!")):
+                res_offline = plugin.run_ipc_plugin(kicad_client=fake_client, show_ui=False)
+            self.assertTrue(res_offline["ok"])
+            self.assertIsNone(res_offline["quote"])
+            self.assertEqual(res_offline["offline_audit"]["network_calls"], 0)
+            self.assertIn("Zero bytes sent on launch", res_offline["report"])
+
+            # Explicit opt-in fetch_cloud_quote=True triggers cloud quote using Blind-Copper Mode
             with mock.patch.object(plugin.urllib.request, "urlopen", return_value=_Resp(quote_payload)):
-                res = plugin.run_ipc_plugin(kicad_client=fake_client, show_ui=False)
+                res = plugin.run_ipc_plugin(kicad_client=fake_client, show_ui=False, fetch_cloud_quote=True)
 
             self.assertTrue(res["ok"])
             self.assertEqual(res["backend"], "ipc")
@@ -317,7 +326,7 @@ class TestPluginIpcKipyDualPath(unittest.TestCase):
         self.assertIn("kicad-python", req_txt)
 
         meta = json.loads((REPO_ROOT / "metadata.json").read_text(encoding="utf-8"))
-        self.assertEqual(meta["versions"][0]["version"], "1.3.0")
+        self.assertEqual(meta["versions"][0]["version"], "1.4.0")
         self.assertEqual(meta["versions"][0]["runtime"], "ipc")
         self.assertEqual(meta["versions"][1]["version"], "1.2.1")
         self.assertEqual(meta["versions"][1]["runtime"], "swig")

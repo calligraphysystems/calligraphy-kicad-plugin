@@ -40,7 +40,7 @@ class _MockHTTPResponse:
 
 class TestPluginV120(unittest.TestCase):
     def test_version_and_headless_safe_imports(self):
-        self.assertEqual(plugin.PLUGIN_VERSION, "1.3.0")
+        self.assertEqual(plugin.PLUGIN_VERSION, "1.4.0")
         self.assertIn("KiCad 8/9/10", plugin.__doc__)
 
     def test_headless_import_without_wx_or_pcbnew(self):
@@ -52,7 +52,7 @@ class TestPluginV120(unittest.TestCase):
         self.assertIsNone(mod.pcbnew)
         self.assertIsNone(mod.kipy)
         self.assertIsNone(mod.wx)
-        self.assertEqual(mod.PLUGIN_VERSION, "1.3.0")
+        self.assertEqual(mod.PLUGIN_VERSION, "1.4.0")
         self.assertEqual(
             mod.build_portal_job_url("j1", "t1"),
             f"{mod.FOUNDRY_BASE_URL}/?job_id=j1&token=t1&utm_source=kicad_pcm_plugin",
@@ -103,7 +103,7 @@ class TestPluginV120(unittest.TestCase):
 
         self.assertEqual(captured["method"], "POST")
         self.assertTrue(captured["url"].endswith("/api/v1/quote"))
-        self.assertEqual(captured["headers"]["user-agent"], "Calligraphy-KiCad-Plugin/1.3.0")
+        self.assertEqual(captured["headers"]["user-agent"], "Calligraphy-KiCad-Plugin/1.4.0")
         self.assertEqual(captured["body"]["requested_sku"], "route_2l_micro")
         self.assertEqual(captured["body"]["filename"], "test_board.kicad_pcb")
         self.assertEqual(captured["body"]["utm_source"], "kicad_pcm_plugin")
@@ -244,7 +244,7 @@ class TestPluginV120(unittest.TestCase):
 
             # Verify request details
             submit_call = calls[0]
-            self.assertEqual(submit_call[2]["user-agent"], "Calligraphy-KiCad-Plugin/1.3.0")
+            self.assertEqual(submit_call[2]["user-agent"], "Calligraphy-KiCad-Plugin/1.4.0")
             self.assertTrue(submit_call[3]["tos_accepted"])
             self.assertTrue(submit_call[3]["fab_liability_cap_accepted"])
             self.assertTrue(submit_call[3]["export_control_certified"])

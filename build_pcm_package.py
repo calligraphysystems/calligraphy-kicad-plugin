@@ -65,6 +65,7 @@ def main() -> int:
         (icon_64, "resources/icon.png"),
         (REPO / "plugins" / "__init__.py", "plugins/__init__.py"),
         (REPO / "plugins" / "calligraphy_action_plugin.py", "plugins/calligraphy_action_plugin.py"),
+        (REPO / "plugins" / "calligraphy_scrubber.py", "plugins/calligraphy_scrubber.py"),
         (REPO / "plugins" / "ipc_entry.py", "plugins/ipc_entry.py"),
         (REPO / "plugins" / "plugin.json", "plugins/plugin.json"),
         (REPO / "plugins" / "requirements.txt", "plugins/requirements.txt"),
