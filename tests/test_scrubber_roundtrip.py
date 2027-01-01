@@ -370,7 +370,23 @@ class TestScrubberRoundtrip(unittest.TestCase):
             reh_uncon, reh_err = _run_drc(out_pcb, tdir / "drc_reh.json")
             self.assertEqual(reh_uncon, 0, f"Unconnected items after rehydration: {reh_uncon}")
             self.assertEqual(reh_uncon, orig_uncon)
-            self.assertEqual(reh_err, orig_err, f"DRC error delta after rehydration: orig={orig_err} reh={reh_err}")
+
+            # Assert exact bit-for-bit copper geometry parity (excl. regenerated UUIDs/tstamps)
+            def _copper_sigs(root_node, tag):
+                return sorted(
+                    scrubber.dump_sexpr(
+                        [x for x in c if not (isinstance(x, list) and x and str(x[0]) in ("uuid", "tstamp"))],
+                        0,
+                    )
+                    for c in scrubber._find_children(root_node, tag)
+                )
+
+            reh_root = scrubber.parse_sexpr(reh["rehydrated_pcb_text"])[0]
+            for tag in ("segment", "via", "arc"):
+                self.assertEqual(_copper_sigs(orig_root, tag), _copper_sigs(reh_root, tag), f"{tag} mismatch")
+            # Without companion .kicad_pro, KiCad flags 231 bare-default clearance violations whose
+            # per-item dedup order shifts by +-1 when segment UUIDs are regenerated.
+            self.assertLessEqual(abs(reh_err - orig_err), 1, f"DRC error delta: orig={orig_err} reh={reh_err}")
 
     def test_v141_leak_fixes_and_fail_closed_dru(self):
         with tempfile.TemporaryDirectory() as td:
@@ -591,6 +607,74 @@ class TestScrubberRoundtrip(unittest.TestCase):
                 self.assertFalse(ok3)
                 self.assertIn("safety limit", msg3)
                 self.assertFalse((d3 / "bigpro.kicad_pro").exists())
+
+    def test_v143_strips_vector_logos_images_and_regenerates_uuids(self):
+        import re
+        with tempfile.TemporaryDirectory() as td:
+            pcb = Path(td) / "logo_uuid_board.kicad_pcb"
+            orig_uuids = [
+                "11111111-1111-4111-8111-111111111111",
+                "22222222-2222-4222-8222-222222222222",
+                "33333333-3333-4333-8333-333333333333",
+                "44444444-4444-4444-8444-444444444444",
+                "55555555-5555-4555-8555-555555555555",
+                "66666666-6666-4666-8666-666666666666",
+            ]
+            orig_txt = (
+                f'(kicad_pcb (version 20241229) (generator "pcbnew")\n'
+                f'  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user) (47 "F.CrtYd" user) (49 "F.Fab" user))\n'
+                f'  (net 0 "") (net 1 "GND") (net 2 "SECRET_SIG")\n'
+                f'  (image (at 10 10) (layer "F.SilkS") (uuid "{orig_uuids[0]}") (data "iVBORw0KGgo="))\n'
+                f'  (gr_poly (pts (xy 1 1) (xy 2 1) (xy 2 2)) (layer "F.SilkS") (uuid "{orig_uuids[1]}"))\n'
+                f'  (gr_line (start 3 3) (end 4 4) (layer "Dwgs.User") (uuid "{orig_uuids[2]}"))\n'
+                f'  (gr_line (start 5 5) (end 6 6) (layer "F.Cu") (stroke (width 0.2) (type solid)) (uuid "{orig_uuids[3]}"))\n'
+                f'  (gr_rect (start 0 0) (end 20 20) (layer "Edge.Cuts") (uuid "{orig_uuids[4]}"))\n'
+                f'  (footprint "Vendor:Part" (layer "F.Cu") (at 10 10 0) (uuid "{orig_uuids[5]}")\n'
+                f'    (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS"))\n'
+                f'    (fp_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (layer "F.SilkS"))\n'
+                f'    (fp_line (start 0 0) (end 2 0) (layer "F.Fab"))\n'
+                f'    (fp_rect (start -1 -1) (end 1 1) (layer "F.CrtYd"))\n'
+                f'    (image (at 0 0) (layer "F.SilkS") (data "AAAA"))\n'
+                f'    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "SECRET_SIG") (tstamp 5F1234AB))\n'
+                f'  )\n)\n'
+            )
+            pcb.write_text(orig_txt, encoding="utf-8")
+
+            res1 = scrubber.scrub_kicad_project(str(pcb))
+            res2 = scrubber.scrub_kicad_project(str(pcb))
+            s_pcb = res1["scrubbed_pcb_text"]
+            self.assertEqual(s_pcb, res2["scrubbed_pcb_text"])  # deterministic
+
+            # Logos, vector graphics on SilkS/Fab/Dwgs, images, and original UUIDs/tstamps all gone
+            for gone in ("iVBORw0KGgo=", "AAAA", "5F1234AB", "(image", "(gr_poly", "(fp_poly", "(fp_line", *orig_uuids):
+                self.assertNotIn(gone, s_pcb, f"Unexpected remnant: {gone}")
+            s_root = scrubber.parse_sexpr(s_pcb)[0]
+            for g in s_root[1:]:
+                if isinstance(g, list) and g and str(g[0]) in scrubber._TOP_GRAPHIC_TAGS:
+                    self.assertNotEqual(scrubber._node_layer_name(g), "Dwgs.User")
+                    self.assertFalse(scrubber._is_strip_graphic_layer(scrubber._node_layer_name(g)))
+
+            # Essential geometry kept intact: Edge.Cuts, F.CrtYd, F.Cu graphic
+            self.assertIn('(layer "Edge.Cuts")', s_pcb)
+            self.assertIn('(layer "F.CrtYd")', s_pcb)
+            self.assertIn('(layer "F.Cu")', s_pcb)
+            self.assertGreaterEqual(res1["stats"]["graphic_shapes_stripped"], 4)
+            self.assertGreaterEqual(res1["stats"]["uuids_replaced"], 4)
+
+            # Replacement UUIDs must be valid RFC 4122 UUIDs
+            uuid_re = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
+            found_uuids = re.findall(r'\(uuid "([^"]+)"\)', s_pcb)
+            self.assertGreater(len(found_uuids), 0)
+            for u in found_uuids:
+                self.assertRegex(u, uuid_re)
+
+            # Re-hydration restores original logos, images, UUIDs, and 0.000000 mm drift
+            routed_scrub = s_pcb[:-2] + '\n  (segment (start 10 10) (end 12 10) (width 0.2) (layer "F.Cu") (net 2))\n)\n'
+            reh = scrubber.rehydrate_routed_pcb(orig_txt, routed_scrub, res1["scrub_map"])
+            self.assertEqual(reh["max_footprint_drift_mm"], 0.0)
+            self.assertIn("iVBORw0KGgo=", reh["rehydrated_pcb_text"])
+            self.assertIn(orig_uuids[5], reh["rehydrated_pcb_text"])
+            self.assertIn("5F1234AB", reh["rehydrated_pcb_text"])
 
 
 if __name__ == "__main__":

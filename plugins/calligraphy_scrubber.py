@@ -32,12 +32,13 @@ import json
 import os
 import re
 import sys
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Any
 
 
-SCRUBBER_VERSION = "1.1.0"
+SCRUBBER_VERSION = "1.2.0"
 
 _STRIP_TEXT_LAYERS = frozenset({
     "F.SilkS",
@@ -57,11 +58,47 @@ _STRIP_TEXT_LAYERS = frozenset({
     *(f"In{i}.Cu" for i in range(1, 31)),
 })
 
+_STRIP_GRAPHIC_LAYERS = frozenset({
+    "F.SilkS",
+    "B.SilkS",
+    "F.Silkscreen",
+    "B.Silkscreen",
+    "F.Fab",
+    "B.Fab",
+    "Dwgs.User",
+    "Cmts.User",
+    "Eco1.User",
+    "Eco2.User",
+    "F.Adhes",
+    "B.Adhes",
+})
+
+_TOP_GRAPHIC_TAGS = frozenset({
+    "gr_line",
+    "gr_rect",
+    "gr_arc",
+    "gr_circle",
+    "gr_poly",
+    "gr_curve",
+    "gr_bezier",
+})
+
+_FP_GRAPHIC_TAGS = frozenset({
+    "fp_line",
+    "fp_rect",
+    "fp_arc",
+    "fp_circle",
+    "fp_poly",
+    "fp_curve",
+    "fp_bezier",
+})
+
 _STRIP_TOP_LEVEL_TAGS = frozenset({
     "embedded_files",
     "group",
     "table",
     "dimension",
+    "image",
 })
 
 _STRIP_FP_TAGS = frozenset({
@@ -74,6 +111,7 @@ _STRIP_FP_TAGS = frozenset({
     "fp_text_box",
     "dimension",
     "group",
+    "image",
 })
 
 _STRIP_PAD_TAGS = frozenset({
@@ -279,6 +317,29 @@ def _is_strip_layer(layer_name: str) -> bool:
     if layer_name.startswith("User."):
         return True
     return False
+
+
+def _is_strip_graphic_layer(layer_name: str) -> bool:
+    if layer_name in _STRIP_GRAPHIC_LAYERS:
+        return True
+    if layer_name.startswith("User."):
+        return True
+    return False
+
+
+def _replace_uuids_recursive(node: Any, counter: list[int]) -> None:
+    """Replace every `(uuid ...)` and `(tstamp ...)` recursively with deterministic RFC 4122 UUIDs."""
+    if not isinstance(node, list) or not node:
+        return
+    tag = str(node[0])
+    if tag in ("uuid", "tstamp") and len(node) >= 2:
+        counter[0] += 1
+        fresh = str(uuid.uuid5(uuid.NAMESPACE_OID, f"calligraphy-blind-copper:{counter[0]}"))
+        node[1] = _QuotedStr(fresh) if (tag == "uuid" or isinstance(node[1], _QuotedStr)) else fresh
+        return
+    for child in node[1:]:
+        if isinstance(child, list):
+            _replace_uuids_recursive(child, counter)
 
 
 def _node_layer_name(node: list[Any]) -> str:
@@ -824,6 +885,8 @@ def scrub_kicad_project(
     stats: dict[str, int] = {
         "title_blocks_stripped": 0,
         "graphic_texts_stripped": 0,
+        "graphic_shapes_stripped": 0,
+        "uuids_replaced": 0,
         "footprint_metadata_stripped": 0,
         "models_stripped": 0,
         "properties_stripped": 0,
@@ -876,6 +939,13 @@ def scrub_kicad_project(
         if tag in ("gr_text", "gr_text_box"):
             if _is_strip_layer(_node_layer_name(child)):
                 stats["graphic_texts_stripped"] += 1
+                continue
+            new_root.append(child)
+            continue
+
+        if tag in _TOP_GRAPHIC_TAGS:
+            if _is_strip_graphic_layer(_node_layer_name(child)):
+                stats["graphic_shapes_stripped"] += 1
                 continue
             new_root.append(child)
             continue
@@ -955,6 +1025,12 @@ def scrub_kicad_project(
                     else:
                         stats["footprint_metadata_stripped"] += 1
                     continue
+                if st in _FP_GRAPHIC_TAGS:
+                    if _is_strip_graphic_layer(_node_layer_name(sub)):
+                        stats["graphic_shapes_stripped"] += 1
+                        continue
+                    new_fp.append(sub)
+                    continue
                 if st == "zone":
                     # Preserve footprint-embedded keepouts/copper zones, scrub identifying names
                     zn = _find_first(sub, "net_name")
@@ -1024,6 +1100,10 @@ def scrub_kicad_project(
             continue
 
         new_root.append(child)
+
+    uuid_counter = [0]
+    _replace_uuids_recursive(new_root, uuid_counter)
+    stats["uuids_replaced"] = uuid_counter[0]
 
     scrubbed_pcb_text = dump_sexpr(new_root, 0) + "\n"
     scrubbed_pcb_sha = _sha256_text(scrubbed_pcb_text)
@@ -1124,6 +1204,8 @@ def build_outbound_inspection_report(scrub_result: dict[str, Any], max_preview_l
         "Semantic IP Stripped Locally:",
         f"  Title blocks cleared         : {st['title_blocks_stripped']}",
         f"  Silkscreen/fab/user texts    : {st['graphic_texts_stripped']}",
+        f"  Silkscreen/fab/user graphics : {st.get('graphic_shapes_stripped', 0)}",
+        f"  Original KiCad UUIDs replaced: {st.get('uuids_replaced', 0)}",
         f"  Footprint MPN/custom props   : {st['properties_stripped']}",
         f"  Component values cleared     : {st['values_cleared']}",
         f"  Footprint lib IDs mapped     : {st.get('footprints_anonymized', 0)}",

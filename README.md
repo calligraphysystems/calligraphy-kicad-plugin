@@ -1,4 +1,4 @@
-# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.2)
+# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.3)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com/route)
 [![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com/route)
@@ -43,7 +43,11 @@ Browse all **25 verified Proof Wall boards (`14x 4L + 11x 2L`, `9` poured planes
 
 ---
 
-## What's New in `v1.4.2`
+## What's New in `v1.4.3`
+
+- **Vector Logo, Embedded Image & UUID Scrubbing (`calligraphy_scrubber.py` v1.2.0):** Strips silkscreen/fab/user/adhesive vector graphic shapes (`gr_poly`, `gr_line`, `fp_poly`, `fp_line`, etc.) and embedded `(image ...)` bitmaps while preserving `Edge.Cuts`, `Margin`, courtyards, copper, mask, and paste geometry. Replaces every original KiCad `uuid`/`tstamp` with a deterministic zero-information RFC 4122 UUID so uploads cannot be linked back to original schematic/revision fingerprints. *(Plain disclosure: pad XY geometry, board outline, zones, and connectivity graph are sent because a router needs them to route copper.)*
+
+## Previous Release (`v1.4.2`)
 
 - **Automatic Companion `.kicad_pro` Rule Import for Standalone Boards:** When importing a routed delivery `.zip` for a standalone `.kicad_pcb` that has no sibling `.kicad_pro`, the plugin now safely extracts and re-hydrates `routed.kicad_pro` beside your board (`meta.filename` updated, scrubbed net/netclass assignments restored, 4 MiB size cap) so pressing `B` and running KiCad DRC immediately matches the synthesized fab rules instead of bare KiCad defaults. Existing local `.kicad_pro` files are never overwritten.
 

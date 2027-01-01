@@ -1,5 +1,5 @@
 """
-Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.4.2
+Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.4.3
 Dual-Path IPC API (kipy for KiCad 9/10/11) & Legacy SWIG Fallback (KiCad 8/9/10)
 Zero-Network Local Pre-Flight, MIT Blind-Copper IP Scrubber, Byte Inspector & 0-DRC Routing Bridge
 https://calligraphyeda.com
@@ -49,7 +49,7 @@ except ImportError:
     wx = None
 
 
-PLUGIN_VERSION = "1.4.2"
+PLUGIN_VERSION = "1.4.3"
 FOUNDRY_BASE_URL = os.environ.get("CALLIGRAPHY_FOUNDRY_URL", "https://calligraphyeda.com").rstrip("/")
 CONFIG_PATH = os.path.expanduser("~/.calligraphy_kicad_plugin.json")
 SCRUB_MAP_CACHE_DIR = os.path.expanduser("~/.cache/calligraphy/scrub_maps")
