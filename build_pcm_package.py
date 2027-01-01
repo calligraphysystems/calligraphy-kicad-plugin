@@ -94,14 +94,39 @@ def main() -> int:
         "download_size": dl_size,
         "install_size": install_size,
     })
-    if len(pcm_meta["versions"]) > 1 and pcm_meta["versions"][1].get("version") == "1.2.1":
+    if len(pcm_meta["versions"]) > 1:
         pcm_meta["versions"][1].update({
-            "download_url": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/releases/download/v1.2.1/calligraphy-kicad-plugin-1.2.1.zip",
-            "download_sha256": "21ac5a04f5db2abef4227de4393fb0b39afc17b368e0087e6b93b53101e12195",
-            "download_size": 16650,
-            "install_size": 40981,
+            "download_url": f"https://github.com/calligraphysystems/calligraphy-kicad-plugin/releases/download/v{ver}/{zip_name}",
+            "download_sha256": sha256,
+            "download_size": dl_size,
+            "install_size": install_size,
         })
     (PCM_OUT / "metadata.json").write_text(json.dumps(pcm_meta, indent=2) + "\n", encoding="utf-8")
+
+    # Keep repository.json and packages.json synchronized with exact release hashes
+    packages_path = REPO / "packages.json"
+    packages_obj = {"packages": [pcm_meta]}
+    packages_path.write_text(json.dumps(packages_obj, indent=2) + "\n", encoding="utf-8")
+    pkg_bytes = packages_path.read_bytes()
+    pkg_sha = hashlib.sha256(pkg_bytes).hexdigest()
+
+    repo_json_path = REPO / "repository.json"
+    if repo_json_path.is_file():
+        import datetime as _dt
+        now_utc = _dt.datetime.now(_dt.timezone.utc)
+        repo_obj = json.loads(repo_json_path.read_text(encoding="utf-8"))
+        repo_obj["packages"]["sha256"] = pkg_sha
+        repo_obj["packages"]["update_time_utc"] = now_utc.strftime("%Y-%m-%d %H:%M:%S")
+        repo_obj["packages"]["update_timestamp"] = int(now_utc.timestamp())
+        res_zip = REPO / "resources.zip"
+        if res_zip.is_file():
+            with zipfile.ZipFile(res_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as rzf:
+                rzf.write(icon_64, arcname="com.calligraphyeda.kicad-plugin/icon.png")
+            rbytes = res_zip.read_bytes()
+            repo_obj["resources"]["sha256"] = hashlib.sha256(rbytes).hexdigest()
+            repo_obj["resources"]["update_time_utc"] = now_utc.strftime("%Y-%m-%d %H:%M:%S")
+            repo_obj["resources"]["update_timestamp"] = int(now_utc.timestamp())
+        repo_json_path.write_text(json.dumps(repo_obj, indent=2) + "\n", encoding="utf-8")
 
     print(json.dumps({
         "ok": True,

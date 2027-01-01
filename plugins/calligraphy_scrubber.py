@@ -2,16 +2,21 @@
 
 Runs 100% offline on the engineer's machine BEFORE any file leaves disk.
 - Never reads or uploads `.kicad_sch` schematics.
-- Strips title blocks, silkscreen/fab/user graphic text, footprint descriptions,
-  tags, schematic sheet paths, 3D model paths, MPNs, BOM values, and custom properties.
-- Deterministically pseudonymizes net names, custom netclasses, and reference
-  designators consistently across `.kicad_pcb`, `.kicad_pro`, and `.kicad_dru`
-  while preserving differential-pair suffixes (`_P`/`_N`), ground/power zone
-  bindings, netclass clearances/widths, and exact pad coordinates (0.000000 mm drift).
+- Strips title blocks, embedded files, tables, dimensions, groups, silkscreen/fab/
+  user/dwgs/copper graphic text, footprint descriptions, tags, schematic sheet
+  paths, 3D model paths, pad pinfunction/pintype, MPNs, BOM values, and custom
+  properties.
+- Deterministically pseudonymizes footprint library IDs, net names, custom
+  netclasses, and reference designators consistently across `.kicad_pcb`,
+  `.kicad_pro`, and `.kicad_dru` while preserving differential-pair `_P`/`_N`
+  suffixes, solver-compatible ground/power tokens (`GND`, `VCC_NNN`), standard
+  netclasses (`Default`, `RF_50R`), zone bindings, netclass clearances/widths,
+  and exact pad coordinates (0.000000 mm drift).
+- Fails closed on `.kicad_dru` parse errors and unmappable IP/wildcard rules.
 - Emits an auditable plain-ASCII outbound byte-inspection report before upload.
-- Re-hydrates returned routed copper (`segment`, `via`, `arc`) back into the
-  untouched original `.kicad_pcb` strictly locally, verifying net-ID and
-  footprint-position parity.
+- Re-hydrates returned routed copper (`segment`, `via`, `arc`, and added `zone`/
+  `teardrops`) back into the untouched original `.kicad_pcb` strictly locally,
+  resolving net IDs by name to prevent silent net-shorting on net compaction.
 
 Zero network calls. Zero telemetry. Pure Python standard library.
 License: MIT
@@ -32,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 
-SCRUBBER_VERSION = "1.0.0"
+SCRUBBER_VERSION = "1.1.0"
 
 _STRIP_TEXT_LAYERS = frozenset({
     "F.SilkS",
@@ -42,11 +47,22 @@ _STRIP_TEXT_LAYERS = frozenset({
     "F.Fab",
     "B.Fab",
     "Cmts.User",
+    "Dwgs.User",
     "Eco1.User",
     "Eco2.User",
+    "F.Mask",
+    "B.Mask",
+    "F.Cu",
+    "B.Cu",
+    *(f"In{i}.Cu" for i in range(1, 31)),
 })
 
-_KEEP_FP_PROPERTIES = frozenset({"Reference", "Value", "Footprint"})
+_STRIP_TOP_LEVEL_TAGS = frozenset({
+    "embedded_files",
+    "group",
+    "table",
+    "dimension",
+})
 
 _STRIP_FP_TAGS = frozenset({
     "descr",
@@ -55,7 +71,19 @@ _STRIP_FP_TAGS = frozenset({
     "sheetname",
     "sheetfile",
     "model",
+    "fp_text_box",
+    "dimension",
+    "group",
 })
+
+_STRIP_PAD_TAGS = frozenset({
+    "pinfunction",
+    "pintype",
+})
+
+_PRESERVED_NETCLASSES = frozenset({"Default", "RF_50R"})
+
+_SECONDARY_GND_NAMES = ("AGND", "DGND", "PGND")
 
 _DIFF_PAIR_SUFFIXES = (
     ("_D+", "_D-"),
@@ -82,13 +110,23 @@ _COPPER_LAYER_NAMES = frozenset({
     *(f"In{i}.Cu" for i in range(1, 31)),
 })
 
+_PRO_STRIP_TOP_KEYS = (
+    "sheets",
+    "erc",
+    "pcbnew",
+    "schematic",
+    "libraries",
+    "cvpcb",
+    "bom",
+)
+
 _DRU_QUOTED_CALL_RE = re.compile(
-    r"""(?P<fn>\b(?:inNet|inDiffPair|NetName|NetClass|Reference|Footprint|MemberOfFootprint)\b(?:\s*\(\s*|\s*[!=]=\s*))(?P<q>['"])(?P<val>(?:\\.|[^\\'"])*)(?P=q)""",
+    r"""(?P<fn>\b(?:inNet|inNetClass|inDiffPair|inComponentClass|NetName|NetClass|Reference|Footprint|MemberOfFootprint|Value|Description|Datasheet)\b(?:\s*\(\s*|\s*[!=]=\s*))(?P<q>['"])(?P<val>(?:\\.|[^\\'"])*)(?P=q)""",
     re.IGNORECASE,
 )
 _DRU_WILDCARD_RE = re.compile(r"[*?]|regex\s*\(", re.IGNORECASE)
 _DRU_HAS_NET_OR_REF_RE = re.compile(
-    r"\b(?:NetName|inNet|inDiffPair|Reference|Footprint|Value|Description|Datasheet|inComponentClass)\b",
+    r"\b(?:NetName|inNet|inNetClass|inDiffPair|Reference|Footprint|MemberOfFootprint|Value|Description|Datasheet|inComponentClass)\b",
     re.IGNORECASE,
 )
 
@@ -97,8 +135,12 @@ class _QuotedStr(str):
     """String token originating from a double-quoted KiCad S-expression literal."""
 
 
-def parse_sexpr(text: str) -> list[Any]:
-    """Parse a KiCad S-expression string into nested Python lists, atoms, and _QuotedStr."""
+def parse_sexpr(text: str, allow_hash_comments: bool = False) -> list[Any]:
+    """Parse a KiCad S-expression string into nested Python lists, atoms, and _QuotedStr.
+
+    `allow_hash_comments` defaults to False so `.kicad_pcb` atoms starting with `#`
+    are preserved faithfully; `.kicad_dru` passes `True`.
+    """
     tokens: list[Any] = []
     n = len(text)
     i = 0
@@ -112,13 +154,13 @@ def parse_sexpr(text: str) -> list[Any]:
         elif ch == ")":
             tokens.append(")")
             i += 1
-        elif ch == "#":
-            # Line comment (allowed in .kicad_dru)
+        elif allow_hash_comments and ch == "#":
             j = text.find("\n", i)
             i = n if j == -1 else j + 1
         elif ch == '"':
             i += 1
             buf: list[str] = []
+            closed = False
             while i < n:
                 c = text[i]
                 if c == "\\" and i + 1 < n:
@@ -134,10 +176,13 @@ def parse_sexpr(text: str) -> list[Any]:
                     i += 2
                 elif c == '"':
                     i += 1
+                    closed = True
                     break
                 else:
                     buf.append(c)
                     i += 1
+            if not closed:
+                raise ValueError("Unterminated quoted string in KiCad S-expression.")
             tokens.append(_QuotedStr("".join(buf)))
         else:
             start = i
@@ -193,7 +238,6 @@ def dump_sexpr(node: Any, indent: int = 0) -> str:
     if not has_child_list:
         return "(" + " ".join(_format_atom(c) for c in node) + ")"
 
-    # Keep short single-nested expressions compact unless top-level
     if indent > 0 and len(node) <= 5 and sum(len(str(c)) for c in node) < 64:
         inner_compact = " ".join(dump_sexpr(c, 0) for c in node)
         if len(inner_compact) < 96:
@@ -255,14 +299,22 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _angle_diff_deg(a: float, b: float) -> float:
+    """Return minimal angular separation in degrees modulo 360."""
+    return abs(((a - b + 180.0) % 360.0) - 180.0)
+
+
 def _build_net_pseudonym_map(
     orig_nets_by_id: dict[int, str],
     gnd_zone_net_ids: set[int],
 ) -> tuple[dict[str, str], dict[str, str], dict[str, str], int]:
-    """Deterministically map non-zero net names to role-preserving opaque tokens.
+    """Deterministically map non-zero net names to solver-compatible opaque tokens.
 
-    Preserves differential-pair `_P`/`_N` partner suffixes, ground (`GND_NNN`),
-    and power (`PWR_NNN`) role cues without leaking product or schematic semantics.
+    Preserves:
+    - Primary ground net as literal `GND` (secondary: `AGND`, `DGND`, `PGND`, `GND_2`, ...)
+    - Power nets as `VCC_001`, `VCC_002`, ... (matched automatically by routing rules)
+    - Differential pairs as `DIFF_001_P` / `DIFF_001_N`
+    - General signal nets as `N_0001`, `N_0002`, ...
     """
     unique_names = sorted({n for nid, n in orig_nets_by_id.items() if nid > 0 and n})
     name_set = set(unique_names)
@@ -291,26 +343,36 @@ def _build_net_pseudonym_map(
                     orig_to_scrub[partner] = f"DIFF_{diff_pairs:03d}_N"
                     break
 
-    # Pass 2: Ground nets (name pattern or bound to a GND-named zone)
+    # Pass 2: Ground nets (exact "GND" gets literal "GND" first)
     gnd_name_set = {
         orig_nets_by_id[nid] for nid in gnd_zone_net_ids if nid in orig_nets_by_id and orig_nets_by_id[nid]
     }
-    gnd_idx = 0
-    for nm in unique_names:
-        if nm in orig_to_scrub:
-            continue
-        if nm in gnd_name_set or _GND_EXACT_OR_RE.match(nm.lstrip("/")):
-            gnd_idx += 1
-            orig_to_scrub[nm] = f"GND_{gnd_idx:03d}"
+    gnd_candidates = [
+        nm for nm in unique_names
+        if nm not in orig_to_scrub and (nm in gnd_name_set or _GND_EXACT_OR_RE.match(nm.lstrip("/")))
+    ]
+    gnd_candidates.sort(key=lambda s: (0 if s.lstrip("/").upper() == "GND" else 1, s))
+    used_gnd_tokens: set[str] = set()
+    for idx, nm in enumerate(gnd_candidates):
+        if idx == 0:
+            tok = "GND"
+        elif idx - 1 < len(_SECONDARY_GND_NAMES):
+            tok = _SECONDARY_GND_NAMES[idx - 1]
+        else:
+            tok = f"GND_{idx - len(_SECONDARY_GND_NAMES) + 2}"
+        while tok in used_gnd_tokens:
+            tok = f"{tok}_X"
+        used_gnd_tokens.add(tok)
+        orig_to_scrub[nm] = tok
 
-    # Pass 3: Power nets
+    # Pass 3: Power nets (`VCC_001`.. preserves power-class detection without leaking rail names)
     pwr_idx = 0
     for nm in unique_names:
         if nm in orig_to_scrub:
             continue
         if _PWR_RE.match(nm.lstrip("/")):
             pwr_idx += 1
-            orig_to_scrub[nm] = f"PWR_{pwr_idx:03d}"
+            orig_to_scrub[nm] = f"VCC_{pwr_idx:03d}"
 
     # Pass 4: General signal nets
     sig_idx = 0
@@ -325,52 +387,96 @@ def _build_net_pseudonym_map(
     return orig_to_scrub, scrub_to_orig, net_id_to_orig, diff_pairs
 
 
+def _map_netclass_name(cname: str, orig_to_scrub_nc: dict[str, str]) -> tuple[str, bool]:
+    """Return `(scrubbed_class_name, was_newly_anonymized)` keeping `Default` and `RF_50R`."""
+    if not cname or cname in _PRESERVED_NETCLASSES:
+        target = cname or "Default"
+        orig_to_scrub_nc[target] = target
+        return target, False
+    if cname in orig_to_scrub_nc:
+        return orig_to_scrub_nc[cname], False
+    existing_nc = sum(1 for v in orig_to_scrub_nc.values() if v.startswith("NC_"))
+    scrub = f"NC_{existing_nc + 1:03d}"
+    orig_to_scrub_nc[cname] = scrub
+    return scrub, True
+
+
 def _scrub_pro_json(
     pro_text: str,
     orig_to_scrub_net: dict[str, str],
+    seed_orig_to_scrub_nc: dict[str, str] | None = None,
 ) -> tuple[str, dict[str, str], int, list[str]]:
     """Scrub a `.kicad_pro` JSON file while preserving all numeric netclass rules."""
     data = json.loads(pro_text)
     warnings: list[str] = []
     orig_to_scrub_nc: dict[str, str] = {"Default": "Default"}
+    if seed_orig_to_scrub_nc:
+        orig_to_scrub_nc.update(seed_orig_to_scrub_nc)
     nc_count = 0
 
     if isinstance(data, dict):
-        # Strip identifying metadata/text variables
         if isinstance(data.get("meta"), dict):
             data["meta"] = {"filename": "blind_copper_board.kicad_pro", "version": data["meta"].get("version", 1)}
         if "text_variables" in data:
             data["text_variables"] = {}
 
+        for strip_key in _PRO_STRIP_TOP_KEYS:
+            if strip_key in data:
+                data.pop(strip_key, None)
+
         ns = data.get("board", {}).get("design_settings", {})
         net_settings = data.get("net_settings")
         if isinstance(net_settings, dict):
-            # 1. Anonymize custom netclasses
             classes = net_settings.get("classes")
             if isinstance(classes, list):
                 for cls_obj in classes:
                     if not isinstance(cls_obj, dict):
                         continue
                     cname = str(cls_obj.get("name") or "")
-                    if cname and cname != "Default":
-                        if cname not in orig_to_scrub_nc:
+                    if cname:
+                        mapped_c, is_new = _map_netclass_name(cname, orig_to_scrub_nc)
+                        if is_new:
                             nc_count += 1
-                            orig_to_scrub_nc[cname] = f"NC_{nc_count:03d}"
-                        cls_obj["name"] = orig_to_scrub_nc[cname]
+                        cls_obj["name"] = mapped_c
 
-            # 2. Remap existing explicit netclass_assignments
+            # Remap explicit netclass_assignments — NEVER leak unmapped net/class names
             raw_assign = net_settings.get("netclass_assignments")
             new_assign: dict[str, list[str] | str] = {}
             if isinstance(raw_assign, dict):
                 for net_nm, cls_val in raw_assign.items():
-                    snet = orig_to_scrub_net.get(str(net_nm), str(net_nm))
+                    net_s = str(net_nm)
+                    if net_s not in orig_to_scrub_net:
+                        warnings.append(
+                            ".kicad_pro netclass_assignment for an unmapped net was omitted to prevent IP leakage."
+                        )
+                        continue
+                    snet = orig_to_scrub_net[net_s]
                     if isinstance(cls_val, list):
-                        scls: list[str] | str = [orig_to_scrub_nc.get(str(c), str(c)) for c in cls_val]
+                        scls_list: list[str] = []
+                        for c in cls_val:
+                            cs = str(c)
+                            if cs in orig_to_scrub_nc:
+                                scls_list.append(orig_to_scrub_nc[cs])
+                            elif cs in _PRESERVED_NETCLASSES:
+                                scls_list.append(cs)
+                            else:
+                                warnings.append(
+                                    ".kicad_pro netclass_assignment referenced an unknown netclass (omitted)."
+                                )
+                        if scls_list:
+                            new_assign[snet] = scls_list
                     else:
-                        scls = orig_to_scrub_nc.get(str(cls_val), str(cls_val))
-                    new_assign[snet] = scls
+                        cs = str(cls_val)
+                        if cs in orig_to_scrub_nc:
+                            new_assign[snet] = orig_to_scrub_nc[cs]
+                        elif cs in _PRESERVED_NETCLASSES:
+                            new_assign[snet] = cs
+                        else:
+                            warnings.append(
+                                ".kicad_pro netclass_assignment referenced an unknown netclass (omitted)."
+                            )
 
-            # 3. Evaluate netclass_patterns locally and materialize explicit assignments
+            # Evaluate netclass_patterns locally and materialize explicit assignments
             raw_patterns = net_settings.get("netclass_patterns")
             if isinstance(raw_patterns, list) and raw_patterns:
                 for pat_obj in raw_patterns:
@@ -380,7 +486,15 @@ def _scrub_pro_json(
                     target_cls = str(pat_obj.get("netclass") or "Default")
                     if not pat:
                         continue
-                    scrub_cls = orig_to_scrub_nc.get(target_cls, target_cls)
+                    if target_cls in orig_to_scrub_nc:
+                        scrub_cls = orig_to_scrub_nc[target_cls]
+                    elif target_cls in _PRESERVED_NETCLASSES:
+                        scrub_cls = target_cls
+                    else:
+                        warnings.append(
+                            ".kicad_pro netclass_pattern targeted an unknown netclass (omitted)."
+                        )
+                        continue
                     matched_any = False
                     for orig_net, scrub_net in orig_to_scrub_net.items():
                         if fnmatch.fnmatchcase(orig_net, pat) or fnmatch.fnmatch(orig_net, pat):
@@ -395,21 +509,32 @@ def _scrub_pro_json(
                                 new_assign[scrub_net] = [cur, scrub_cls]
                     if not matched_any:
                         warnings.append(
-                            f".kicad_pro netclass_pattern '{pat}' matched 0 nets locally (omitted)."
+                            ".kicad_pro netclass_pattern matched 0 board nets locally (omitted)."
                         )
                 net_settings["netclass_patterns"] = []
 
             net_settings["netclass_assignments"] = new_assign
 
-        # Remove any project-specific schematic sheet/title metadata if present
-        if isinstance(data.get("schematic"), dict):
-            data.pop("schematic", None)
-        if isinstance(data.get("libraries"), dict):
-            data.pop("libraries", None)
         if isinstance(ns, dict) and "meta" in ns:
             ns.pop("meta", None)
 
     return json.dumps(data, indent=2, sort_keys=True) + "\n", orig_to_scrub_nc, nc_count, warnings
+
+
+def _diff_pair_stem_candidates(orig_net: str) -> set[str]:
+    """Return all plausible KiCad `inDiffPair(...)` stem names for an original pair partner."""
+    cands: set[str] = {orig_net, orig_net.rstrip("+-")}
+    upper = orig_net.upper()
+    for pos_suf, neg_suf in _DIFF_PAIR_SUFFIXES:
+        for suf in (pos_suf, neg_suf):
+            if len(orig_net) > len(suf) and upper.endswith(suf.upper()):
+                stem = orig_net[:-len(suf)]
+                if stem:
+                    cands.add(stem)
+                    # Also handle KiCad `_D+`/`_D-` where engineers pass `USB_D` instead of `USB_`
+                    if suf.upper() in ("_D+", "_D-"):
+                        cands.add(stem + "_D")
+    return cands
 
 
 def _scrub_dru_text(
@@ -417,16 +542,21 @@ def _scrub_dru_text(
     orig_to_scrub_net: dict[str, str],
     orig_to_scrub_nc: dict[str, str],
     orig_to_scrub_ref: dict[str, str],
+    orig_to_scrub_fp: dict[str, str] | None = None,
 ) -> tuple[str, int, list[str]]:
-    """Scrub a KiCad `.kicad_dru` custom rules file and flag unmappable wildcards."""
+    """Scrub a KiCad `.kicad_dru` custom rules file.
+
+    Fails CLOSED on parse errors or rules containing unmappable IP/wildcard selectors
+    (omits the offending rule locally and emits a warning so zero plaintext leaks out).
+    """
     warnings: list[str] = []
-    # Strip # comments line by line
+    fp_map = orig_to_scrub_fp or {}
+
     clean_lines: list[str] = []
     for raw_ln in dru_text.splitlines():
         s = raw_ln.strip()
         if s.startswith("#"):
             continue
-        # Remove inline unquoted # comments safely
         in_q: str | None = None
         out_chars: list[str] = []
         for idx, ch in enumerate(raw_ln):
@@ -446,86 +576,157 @@ def _scrub_dru_text(
     if not stripped.strip():
         return "", 0, warnings
 
-    rules_count = 0
     try:
-        top = parse_sexpr(stripped)
+        top = parse_sexpr(stripped, allow_hash_comments=True)
     except ValueError as exc:
-        warnings.append(f".kicad_dru could not be parsed cleanly ({exc}); manual review required.")
-        return stripped + "\n", 0, warnings
+        warnings.append(
+            f".kicad_dru could not be parsed cleanly ({exc}); withheld outbound .kicad_dru to prevent IP leakage."
+        )
+        return "", 0, warnings
 
-    def _remap_condition(cond_str: str) -> str:
+    # Precompute diff-pair stem -> scrubbed stem (e.g. DIFF_001)
+    diff_stem_to_scrub: dict[str, str] = {}
+    for orig_n, scrub_n in orig_to_scrub_net.items():
+        if scrub_n.startswith("DIFF_") and (scrub_n.endswith("_P") or scrub_n.endswith("_N")):
+            base_scrub = scrub_n[:-2]
+            for cand in _diff_pair_stem_candidates(orig_n):
+                diff_stem_to_scrub[cand] = base_scrub
+                diff_stem_to_scrub[cand.lower()] = base_scrub
+
+    valid_scrub_nets = set(orig_to_scrub_net.values())
+    valid_scrub_nc = set(orig_to_scrub_nc.values()) | set(_PRESERVED_NETCLASSES)
+    valid_scrub_refs = set(orig_to_scrub_ref.values())
+    valid_scrub_fps = set(fp_map.values())
+
+    rules_count = 0
+
+    def _remap_condition(cond_str: str) -> tuple[str, bool]:
+        drop_rule = False
+
         def _repl(m: re.Match[str]) -> str:
+            nonlocal drop_rule
             fn = m.group("fn")
             q = m.group("q")
             val = m.group("val")
             fn_l = fn.lower()
-            if "netclass" in fn_l:
-                mapped = orig_to_scrub_nc.get(val, val)
+
+            if _DRU_WILDCARD_RE.search(val):
+                drop_rule = True
+                warnings.append(
+                    ".kicad_dru wildcard selector rule could not be deterministically remapped (rule omitted locally)."
+                )
+                return f"{fn}{q}OMITTED{q}"
+
+            if "innetclass" in fn_l or fn_l.startswith("netclass"):
+                if val in orig_to_scrub_nc:
+                    mapped = orig_to_scrub_nc[val]
+                elif val in valid_scrub_nc:
+                    mapped = val
+                else:
+                    drop_rule = True
+                    warnings.append(".kicad_dru rule referenced an unmapped netclass (rule omitted locally).")
+                    mapped = "OMITTED"
             elif "reference" in fn_l:
-                mapped = orig_to_scrub_ref.get(val, val)
+                if val in orig_to_scrub_ref:
+                    mapped = orig_to_scrub_ref[val]
+                elif val in valid_scrub_refs:
+                    mapped = val
+                else:
+                    drop_rule = True
+                    warnings.append(".kicad_dru rule referenced an unmapped component reference (rule omitted locally).")
+                    mapped = "OMITTED"
+            elif "footprint" in fn_l:
+                if val in fp_map:
+                    mapped = fp_map[val]
+                elif val in valid_scrub_fps:
+                    mapped = val
+                else:
+                    drop_rule = True
+                    warnings.append(".kicad_dru rule referenced an unmapped footprint name (rule omitted locally).")
+                    mapped = "OMITTED"
             elif "indiffpair" in fn_l:
-                # Match base stem of a scrubbed DIFF_NNN pair
-                mapped = val
-                for orig_n, scrub_n in orig_to_scrub_net.items():
-                    if scrub_n.startswith("DIFF_") and (scrub_n.endswith("_P") or scrub_n.endswith("_N")):
-                        base_orig = orig_n[:-2] if orig_n.upper().endswith(("_P", "_N")) else orig_n.rstrip("+-")
-                        if val == base_orig or val == orig_n:
-                            mapped = scrub_n[:-2]
-                            break
+                if val in diff_stem_to_scrub:
+                    mapped = diff_stem_to_scrub[val]
+                elif val.lower() in diff_stem_to_scrub:
+                    mapped = diff_stem_to_scrub[val.lower()]
+                else:
+                    drop_rule = True
+                    warnings.append(".kicad_dru rule referenced an unmapped diff-pair selector (rule omitted locally).")
+                    mapped = "OMITTED"
             elif "innet" in fn_l or "netname" in fn_l:
-                mapped = orig_to_scrub_net.get(val, val)
+                if val in orig_to_scrub_net:
+                    mapped = orig_to_scrub_net[val]
+                elif val in valid_scrub_nets:
+                    mapped = val
+                else:
+                    drop_rule = True
+                    warnings.append(".kicad_dru rule referenced an unmapped net name (rule omitted locally).")
+                    mapped = "OMITTED"
             else:
-                mapped = orig_to_scrub_net.get(val, orig_to_scrub_ref.get(val, val))
-            if mapped == val and _DRU_WILDCARD_RE.search(val):
+                # Value, Description, Datasheet, inComponentClass leak proprietary metadata
+                drop_rule = True
                 warnings.append(
-                    f".kicad_dru wildcard selector '{val}' in condition could not be deterministically remapped."
+                    f".kicad_dru rule using '{fn.strip(' (')}' metadata selector was omitted locally to prevent IP leakage."
                 )
-            elif mapped == val and ("innet" in fn_l or "netname" in fn_l) and val not in orig_to_scrub_net.values():
-                warnings.append(
-                    f".kicad_dru net reference '{val}' did not match a board net; review outbound bytes."
-                )
+                mapped = "OMITTED"
+
             return f"{fn}{q}{mapped}{q}"
 
         updated = _DRU_QUOTED_CALL_RE.sub(_repl, cond_str)
-        # Flag any remaining wildcards/regexes targeting net/reference/footprint names
-        if _DRU_WILDCARD_RE.search(updated) and _DRU_HAS_NET_OR_REF_RE.search(updated):
+        if not drop_rule and _DRU_WILDCARD_RE.search(updated) and _DRU_HAS_NET_OR_REF_RE.search(updated):
+            drop_rule = True
             warnings.append(
-                f".kicad_dru condition contains dynamic wildcard/regex referencing design names: '{updated[:80]}'."
+                ".kicad_dru condition contains dynamic wildcard/regex referencing design names (rule omitted locally)."
             )
-        return updated
+        return updated, drop_rule
 
-    def _walk_dru(node: list[Any]) -> None:
+    def _scrub_rule_node(node: list[Any]) -> bool:
+        """Mutate rule node in place; return False if rule must be omitted for IP safety."""
         nonlocal rules_count
-        if not node:
-            return
-        tag = str(node[0])
-        if tag == "rule" and len(node) >= 2:
+        drop = False
+        for child in node[1:]:
+            if isinstance(child, list) and child:
+                ctag = str(child[0])
+                if ctag == "condition" and len(child) >= 2:
+                    new_cond, should_drop = _remap_condition(str(child[1]))
+                    if should_drop:
+                        drop = True
+                    else:
+                        child[1] = _QuotedStr(new_cond)
+        if drop:
+            return False
+        if len(node) >= 2:
             rules_count += 1
             node[1] = _QuotedStr(f"R_{rules_count:03d}")
-        elif tag == "condition" and len(node) >= 2:
-            node[1] = _QuotedStr(_remap_condition(str(node[1])))
-        for child in node[1:]:
-            if isinstance(child, list):
-                _walk_dru(child)
+        return True
 
     out_chunks: list[str] = []
     for item in top:
-        if isinstance(item, list):
-            _walk_dru(item)
-            out_chunks.append(dump_sexpr(item, 0))
-    return "\n\n".join(out_chunks) + "\n", rules_count, warnings
+        if not isinstance(item, list) or not item:
+            continue
+        if str(item[0]) == "rule":
+            if not _scrub_rule_node(item):
+                continue
+        out_chunks.append(dump_sexpr(item, 0))
+    return ("\n\n".join(out_chunks) + "\n") if out_chunks else "", rules_count, warnings
 
 
-def _extract_pcb_footprints_map(pcb_root: list[Any]) -> list[tuple[str, float, float, float]]:
-    """Return sorted footprint pose tuples `(fp_lib_name, x, y, angle)` for drift checks."""
-    poses: list[tuple[str, float, float, float]] = []
+def _extract_pcb_footprints_map(
+    pcb_root: list[Any],
+    scrub_to_orig_fp: dict[str, str] | None = None,
+) -> list[tuple[str, str, float, float, float]]:
+    """Return sorted footprint pose tuples `(fp_lib_name, layer, x, y, angle)` for drift checks."""
+    fp_rev = scrub_to_orig_fp or {}
+    poses: list[tuple[str, str, float, float, float]] = []
     for fp in _find_children(pcb_root, "footprint"):
-        fp_name = str(fp[1]) if len(fp) >= 2 else ""
+        raw_name = str(fp[1]) if len(fp) >= 2 else ""
+        fp_name = fp_rev.get(raw_name, raw_name)
+        layer = _node_layer_name(fp)
         at = _find_first(fp, "at")
         x = round(_safe_float(at[1]) if at and len(at) >= 2 else 0.0, 6)
         y = round(_safe_float(at[2]) if at and len(at) >= 3 else 0.0, 6)
-        ang = round(_safe_float(at[3]) if at and len(at) >= 4 else 0.0, 6)
-        poses.append((fp_name, x, y, ang))
+        ang = round(_safe_float(at[3]) if at and len(at) >= 4 else 0.0, 6) % 360.0
+        poses.append((fp_name, layer, x, y, ang))
     poses.sort()
     return poses
 
@@ -556,6 +757,15 @@ def _extract_edge_cuts_bbox(pcb_root: list[Any]) -> tuple[bool, int, tuple[float
     return edge_count > 0, edge_count, (min(xs), min(ys), max(xs), max(ys))
 
 
+def _zone_geometry_sig(zone_node: list[Any]) -> str:
+    """Return a geometry signature for a zone (excluding filled_polygon and name)."""
+    lyr = _node_layer_name(zone_node)
+    poly = _find_first(zone_node, "polygon")
+    poly_s = dump_sexpr(poly, 0) if poly else ""
+    is_td = "td" if _find_first(zone_node, "teardrop") is not None else "z"
+    return hashlib.sha256(f"{is_td}|{lyr}|{poly_s}".encode("utf-8")).hexdigest()[:16]
+
+
 def scrub_kicad_project(
     pcb_path: str,
     pro_path: str | None = None,
@@ -581,7 +791,7 @@ def scrub_kicad_project(
         sib_dru = pcb_p.with_suffix(".kicad_dru")
         dru_path = str(sib_dru) if sib_dru.is_file() else None
 
-    top_nodes = parse_sexpr(orig_pcb_text)
+    top_nodes = parse_sexpr(orig_pcb_text, allow_hash_comments=False)
     if not top_nodes or not isinstance(top_nodes[0], list) or str(top_nodes[0][0]) != "kicad_pcb":
         raise ValueError("Input file does not contain a valid (kicad_pcb ...) root S-expression.")
     root = top_nodes[0]
@@ -619,6 +829,7 @@ def scrub_kicad_project(
         "properties_stripped": 0,
         "values_cleared": 0,
         "refdes_anonymized": 0,
+        "footprints_anonymized": 0,
         "nets_anonymized": len(orig_to_scrub_net),
         "diff_pairs_preserved": diff_pairs,
         "netclasses_anonymized": 0,
@@ -627,12 +838,24 @@ def scrub_kicad_project(
     }
     warnings: list[str] = []
     orig_to_scrub_ref: dict[str, str] = {}
+    orig_to_scrub_fp: dict[str, str] = {}
+    orig_to_scrub_nc: dict[str, str] = {"Default": "Default"}
     ref_counter = 0
+    fp_counter = 0
 
     def _remap_net_name(nm: str) -> str:
         return orig_to_scrub_net.get(nm, nm)
 
-    # Rewrite board-level children
+    def _remap_fp_name(fp_lib: str) -> str:
+        nonlocal fp_counter
+        if not fp_lib:
+            return fp_lib
+        if fp_lib not in orig_to_scrub_fp:
+            fp_counter += 1
+            orig_to_scrub_fp[fp_lib] = f"FP_{fp_counter:04d}"
+            stats["footprints_anonymized"] += 1
+        return orig_to_scrub_fp[fp_lib]
+
     new_root: list[Any] = [root[0]]
     for child in root[1:]:
         if not isinstance(child, list) or not child:
@@ -644,6 +867,10 @@ def scrub_kicad_project(
             if len(child) > 1:
                 stats["title_blocks_stripped"] += 1
             new_root.append(["title_block"])
+            continue
+
+        if tag in _STRIP_TOP_LEVEL_TAGS:
+            stats["footprint_metadata_stripped"] += 1
             continue
 
         if tag in ("gr_text", "gr_text_box"):
@@ -666,7 +893,15 @@ def scrub_kicad_project(
         if tag == "net_class":
             # Legacy KiCad <=7 net_class blocks inside .kicad_pcb
             new_nc: list[Any] = [child[0]]
-            for sub in child[1:]:
+            if len(child) >= 2:
+                raw_nc_name = str(child[1])
+                mapped_nc, is_new = _map_netclass_name(raw_nc_name, orig_to_scrub_nc)
+                if is_new:
+                    stats["netclasses_anonymized"] += 1
+                new_nc.append(_QuotedStr(mapped_nc))
+            if len(child) >= 3:
+                new_nc.append(_QuotedStr(""))  # strip legacy description
+            for sub in child[3:]:
                 if isinstance(sub, list) and sub and str(sub[0]) == "add_net" and len(sub) >= 2:
                     sub[1] = _QuotedStr(_remap_net_name(str(sub[1])))
                 new_nc.append(sub)
@@ -677,7 +912,6 @@ def scrub_kicad_project(
             zn = _find_first(child, "net_name")
             if zn and len(zn) >= 2:
                 zn[1] = _QuotedStr(_remap_net_name(str(zn[1])))
-            # Remove identifying zone names if present
             z_name = _find_first(child, "name")
             if z_name and len(z_name) >= 2:
                 z_name[1] = _QuotedStr("")
@@ -685,7 +919,9 @@ def scrub_kicad_project(
             continue
 
         if tag == "footprint":
-            # First locate reference so orig_to_scrub_ref is deterministic
+            orig_fp_lib = str(child[1]) if len(child) >= 2 else ""
+            scrub_fp_lib = _remap_fp_name(orig_fp_lib)
+
             ref_val = ""
             for sub in child[1:]:
                 if isinstance(sub, list) and sub:
@@ -706,7 +942,9 @@ def scrub_kicad_project(
                 stats["refdes_anonymized"] += 1
 
             new_fp: list[Any] = [child[0]]
-            for sub in child[1:]:
+            if len(child) >= 2:
+                new_fp.append(_QuotedStr(scrub_fp_lib))
+            for sub in child[2:]:
                 if not isinstance(sub, list) or not sub:
                     new_fp.append(sub)
                     continue
@@ -716,6 +954,16 @@ def scrub_kicad_project(
                         stats["models_stripped"] += 1
                     else:
                         stats["footprint_metadata_stripped"] += 1
+                    continue
+                if st == "zone":
+                    # Preserve footprint-embedded keepouts/copper zones, scrub identifying names
+                    zn = _find_first(sub, "net_name")
+                    if zn and len(zn) >= 2:
+                        zn[1] = _QuotedStr(_remap_net_name(str(zn[1])))
+                    z_name = _find_first(sub, "name")
+                    if z_name and len(z_name) >= 2:
+                        z_name[1] = _QuotedStr("")
+                    new_fp.append(sub)
                     continue
                 if st == "property" and len(sub) >= 3:
                     pkey = str(sub[1])
@@ -728,6 +976,7 @@ def scrub_kicad_project(
                         sub[2] = _QuotedStr("")
                         new_fp.append(sub)
                     elif pkey == "Footprint":
+                        sub[2] = _QuotedStr(scrub_fp_lib)
                         new_fp.append(sub)
                     else:
                         stats["properties_stripped"] += 1
@@ -749,18 +998,26 @@ def scrub_kicad_project(
                         sub[2] = _QuotedStr("")
                         new_fp.append(sub)
                     else:
+                        sub[2] = _QuotedStr("")
                         new_fp.append(sub)
                     continue
                 if st == "pad":
-                    pnet = _find_first(sub, "net")
-                    if pnet and len(pnet) >= 3:
-                        try:
-                            pnid = int(str(pnet[1]))
-                        except ValueError:
-                            pnid = 0
-                        if pnid > 0:
-                            pnet[2] = _QuotedStr(_remap_net_name(str(pnet[2])))
-                    new_fp.append(sub)
+                    new_pad: list[Any] = [sub[0]]
+                    for psub in sub[1:]:
+                        if isinstance(psub, list) and psub:
+                            ptag = str(psub[0])
+                            if ptag in _STRIP_PAD_TAGS:
+                                stats["footprint_metadata_stripped"] += 1
+                                continue
+                            if ptag == "net" and len(psub) >= 3:
+                                try:
+                                    pnid = int(str(psub[1]))
+                                except ValueError:
+                                    pnid = 0
+                                if pnid > 0:
+                                    psub[2] = _QuotedStr(_remap_net_name(str(psub[2])))
+                        new_pad.append(psub)
+                    new_fp.append(new_pad)
                     continue
                 new_fp.append(sub)
             new_root.append(new_fp)
@@ -772,20 +1029,23 @@ def scrub_kicad_project(
     scrubbed_pcb_sha = _sha256_text(scrubbed_pcb_text)
 
     scrubbed_pro_text: str | None = None
-    orig_to_scrub_nc: dict[str, str] = {"Default": "Default"}
     if pro_path and os.path.isfile(pro_path):
         raw_pro = Path(pro_path).read_text(encoding="utf-8", errors="replace")
         scrubbed_pro_text, orig_to_scrub_nc, nc_cnt, pro_warns = _scrub_pro_json(
-            raw_pro, orig_to_scrub_net
+            raw_pro, orig_to_scrub_net, seed_orig_to_scrub_nc=orig_to_scrub_nc
         )
-        stats["netclasses_anonymized"] = nc_cnt
+        stats["netclasses_anonymized"] += nc_cnt
         warnings.extend(pro_warns)
 
     scrubbed_dru_text: str | None = None
     if dru_path and os.path.isfile(dru_path):
         raw_dru = Path(dru_path).read_text(encoding="utf-8", errors="replace")
         scrubbed_dru_text, dru_cnt, dru_warns = _scrub_dru_text(
-            raw_dru, orig_to_scrub_net, orig_to_scrub_nc, orig_to_scrub_ref
+            raw_dru,
+            orig_to_scrub_net,
+            orig_to_scrub_nc,
+            orig_to_scrub_ref,
+            orig_to_scrub_fp=orig_to_scrub_fp,
         )
         stats["dru_rules_anonymized"] = dru_cnt
         warnings.extend(dru_warns)
@@ -796,8 +1056,9 @@ def scrub_kicad_project(
     if scrubbed_dru_text is not None:
         outbound_bytes += len(scrubbed_dru_text.encode("utf-8"))
 
+    scrub_to_orig_fp = {v: k for k, v in orig_to_scrub_fp.items()}
     scrub_map = {
-        "schema": "calligraphy_blind_copper_map_v1",
+        "schema": "calligraphy_blind_copper_map_v2",
         "scrubber_version": SCRUBBER_VERSION,
         "original_filename": pcb_p.name,
         "original_pcb_sha256": orig_pcb_sha,
@@ -806,6 +1067,8 @@ def scrub_kicad_project(
         "orig_to_scrub_net": orig_to_scrub_net,
         "scrub_to_orig_net": scrub_to_orig_net,
         "orig_to_scrub_ref": orig_to_scrub_ref,
+        "orig_to_scrub_fp": orig_to_scrub_fp,
+        "scrub_to_orig_fp": scrub_to_orig_fp,
         "orig_to_scrub_netclass": orig_to_scrub_nc,
         "stats": stats,
         "warnings": warnings,
@@ -819,7 +1082,7 @@ def scrub_kicad_project(
         "outbound_bytes_total": outbound_bytes,
         "stats": stats,
         "warnings": warnings,
-        "has_companion_rules": bool(scrubbed_pro_text is not None or scrubbed_dru_text is not None),
+        "has_companion_rules": bool(scrubbed_pro_text is not None or scrubbed_dru_text),
     }
 
 
@@ -830,7 +1093,7 @@ def build_outbound_zip_bytes(scrub_result: dict[str, Any], base_name: str = "bli
         zf.writestr(f"{base_name}.kicad_pcb", scrub_result["scrubbed_pcb_text"].encode("utf-8"))
         if scrub_result.get("scrubbed_pro_text") is not None:
             zf.writestr(f"{base_name}.kicad_pro", scrub_result["scrubbed_pro_text"].encode("utf-8"))
-        if scrub_result.get("scrubbed_dru_text") is not None:
+        if scrub_result.get("scrubbed_dru_text"):
             zf.writestr(f"{base_name}.kicad_dru", scrub_result["scrubbed_dru_text"].encode("utf-8"))
     return buf.getvalue()
 
@@ -841,7 +1104,7 @@ def build_outbound_inspection_report(scrub_result: dict[str, Any], max_preview_l
     smap = scrub_result["scrub_map"]
     pcb_bytes = len(scrub_result["scrubbed_pcb_text"].encode("utf-8"))
     pro_bytes = len(scrub_result["scrubbed_pro_text"].encode("utf-8")) if scrub_result.get("scrubbed_pro_text") is not None else 0
-    dru_bytes = len(scrub_result["scrubbed_dru_text"].encode("utf-8")) if scrub_result.get("scrubbed_dru_text") is not None else 0
+    dru_bytes = len(scrub_result["scrubbed_dru_text"].encode("utf-8")) if scrub_result.get("scrubbed_dru_text") else 0
 
     lines = [
         f"Calligraphy EDA - Outbound Byte Inspector (Blind-Copper Mode v{SCRUBBER_VERSION})",
@@ -863,7 +1126,8 @@ def build_outbound_inspection_report(scrub_result: dict[str, Any], max_preview_l
         f"  Silkscreen/fab/user texts    : {st['graphic_texts_stripped']}",
         f"  Footprint MPN/custom props   : {st['properties_stripped']}",
         f"  Component values cleared     : {st['values_cleared']}",
-        f"  Footprint descr/tags/paths   : {st['footprint_metadata_stripped']}",
+        f"  Footprint lib IDs mapped     : {st.get('footprints_anonymized', 0)}",
+        f"  Metadata/pin/group/tables    : {st['footprint_metadata_stripped']}",
         f"  3D model paths removed       : {st['models_stripped']}",
         f"  Reference designators mapped : {st['refdes_anonymized']}",
         f"  Net names pseudonymized      : {st['nets_anonymized']} ({st['diff_pairs_preserved']} diff pair(s) preserved)",
@@ -904,11 +1168,13 @@ def rehydrate_routed_pcb(
 ) -> dict[str, Any]:
     """Merge routed copper from a scrubbed board back into the untouched original `.kicad_pcb`.
 
-    Verifies net-ID parity and exact footprint-pose invariance (0.000000 mm drift).
-    Removes stale copper and zone fill polygons so KiCad refills fresh on pressing B.
+    Resolves EVERY routed net ID by name (`routed_id -> scrub_name -> orig_name -> orig_id`)
+    so net-ID compaction/reordering cannot silently short nets. Verifies footprint pose
+    (including layer and angle mod 360) invariance (0.000000 mm drift). Also preserves
+    cloud-added `teardrops` settings and non-duplicate `zone` / teardrop copper zones.
     """
-    orig_top = parse_sexpr(original_pcb_text)
-    routed_top = parse_sexpr(routed_scrubbed_pcb_text)
+    orig_top = parse_sexpr(original_pcb_text, allow_hash_comments=False)
+    routed_top = parse_sexpr(routed_scrubbed_pcb_text, allow_hash_comments=False)
     if not orig_top or str(orig_top[0][0]) != "kicad_pcb":
         raise ValueError("Original file is not a valid (kicad_pcb ...).")
     if not routed_top or str(routed_top[0][0]) != "kicad_pcb":
@@ -917,38 +1183,91 @@ def rehydrate_routed_pcb(
     orig_root = orig_top[0]
     routed_root = routed_top[0]
 
-    # 1. Verify footprint count & pose parity (0.000000 mm drift)
+    scrub_to_orig_net: dict[str, str] = dict(scrub_map.get("scrub_to_orig_net") or {})
+    scrub_to_orig_fp: dict[str, str] = dict(scrub_map.get("scrub_to_orig_fp") or {})
+
+    # 1. Verify footprint count, layer & pose parity (0.000000 mm drift, angle mod 360)
     orig_fps = _extract_pcb_footprints_map(orig_root)
-    routed_fps = _extract_pcb_footprints_map(routed_root)
+    routed_fps = _extract_pcb_footprints_map(routed_root, scrub_to_orig_fp=scrub_to_orig_fp)
     if len(orig_fps) != len(routed_fps):
         raise ValueError(
             f"Footprint count mismatch during rehydration: original={len(orig_fps)} routed={len(routed_fps)}."
         )
     max_drift = 0.0
-    for (ofp, ox, oy, oang), (rfp, rx, ry, rang) in zip(orig_fps, routed_fps):
+    for (ofp, olyr, ox, oy, oang), (rfp, rlyr, rx, ry, rang) in zip(orig_fps, routed_fps):
         drift = max(abs(ox - rx), abs(oy - ry))
         if drift > max_drift:
             max_drift = drift
-        if ofp != rfp or drift > 1e-4 or abs(oang - rang) > 1e-3:
+        if ofp != rfp or olyr != rlyr or drift > 1e-4 or _angle_diff_deg(oang, rang) > 1e-3:
             raise ValueError(
-                f"Footprint drift detected during rehydration: {ofp}@({ox},{oy},{oang}) vs {rfp}@({rx},{ry},{rang})."
+                f"Footprint drift detected during rehydration: {ofp}@{olyr}({ox},{oy},{oang}) "
+                f"vs {rfp}@{rlyr}({rx},{ry},{rang})."
             )
 
-    # 2. Verify net-ID parity against local scrub_map
-    net_id_to_orig: dict[str, str] = scrub_map.get("net_id_to_orig") or {}
-    orig_net_ids: set[int] = set()
+    # 2. Build authoritative name-based net ID remapping (routed_id -> orig_id)
+    orig_id_to_name: dict[int, str] = {}
+    orig_name_to_id: dict[str, int] = {}
     for net_node in _find_children(orig_root, "net"):
-        if len(net_node) >= 2:
+        if len(net_node) >= 3:
             try:
-                orig_net_ids.add(int(str(net_node[1])))
+                nid = int(str(net_node[1]))
+            except ValueError:
+                continue
+            onm = str(net_node[2])
+            orig_id_to_name[nid] = onm
+            orig_name_to_id[onm] = nid
+        elif len(net_node) >= 2:
+            try:
+                nid = int(str(net_node[1]))
+                orig_id_to_name[nid] = ""
             except ValueError:
                 pass
-    for nid_s, orig_nm in net_id_to_orig.items():
-        nid = int(nid_s)
-        if nid not in orig_net_ids:
-            raise ValueError(f"Net ID {nid} ({orig_nm}) from scrub_map missing in original board.")
 
-    # 3. Extract routed copper nodes (segment, via, arc)
+    routed_id_to_name: dict[int, str] = {}
+    for net_node in _find_children(routed_root, "net"):
+        if len(net_node) >= 3:
+            try:
+                rid = int(str(net_node[1]))
+                routed_id_to_name[rid] = str(net_node[2])
+            except ValueError:
+                pass
+        elif len(net_node) >= 2:
+            try:
+                rid = int(str(net_node[1]))
+                routed_id_to_name[rid] = ""
+            except ValueError:
+                pass
+
+    routed_id_to_orig_id: dict[int, int] = {0: 0}
+    for rid, rname in routed_id_to_name.items():
+        if rid == 0:
+            continue
+        if rname in scrub_to_orig_net:
+            orig_name = scrub_to_orig_net[rname]
+            if orig_name not in orig_name_to_id:
+                raise ValueError(
+                    f"Net '{orig_name}' (from routed net {rid} '{rname}') is missing in original board."
+                )
+            routed_id_to_orig_id[rid] = orig_name_to_id[orig_name]
+        elif rname in orig_name_to_id:
+            routed_id_to_orig_id[rid] = orig_name_to_id[rname]
+        else:
+            raise ValueError(
+                f"Routed net {rid} ('{rname}') could not be resolved safely in scrub_map or original board."
+            )
+
+    def _remap_copper_node_net(node: list[Any], tag: str) -> None:
+        n_node = _find_first(node, "net")
+        if n_node and len(n_node) >= 2:
+            rid_val = int(str(n_node[1]))
+            if rid_val not in routed_id_to_orig_id:
+                raise ValueError(f"Routed {tag} references unknown net ID {rid_val}.")
+            oid_val = routed_id_to_orig_id[rid_val]
+            n_node[1] = str(oid_val)
+            if len(n_node) >= 3:
+                n_node[2] = _QuotedStr(orig_id_to_name.get(oid_val, ""))
+
+    # 3. Extract routed copper nodes (segment, via, arc) with safe name-resolved net IDs
     routed_copper: list[list[Any]] = []
     seg_cnt = 0
     via_cnt = 0
@@ -958,11 +1277,7 @@ def rehydrate_routed_pcb(
             continue
         tag = str(child[0])
         if tag in ("segment", "via", "arc"):
-            n_node = _find_first(child, "net")
-            if n_node and len(n_node) >= 2:
-                nid_val = int(str(n_node[1]))
-                if nid_val not in orig_net_ids:
-                    raise ValueError(f"Routed {tag} references unknown net ID {nid_val}.")
+            _remap_copper_node_net(child, tag)
             routed_copper.append(child)
             if tag == "segment":
                 seg_cnt += 1
@@ -971,7 +1286,47 @@ def rehydrate_routed_pcb(
             elif tag == "arc":
                 arc_cnt += 1
 
-    # 4. Preserve original board verbatim, replacing only copper and clearing stale zone fills
+    # 4. Detect cloud-added zones (e.g. teardrop zones or newly generated pour zones)
+    orig_zone_sigs: set[str] = set()
+    for z in _find_children(orig_root, "zone"):
+        orig_zone_sigs.add(_zone_geometry_sig(z))
+
+    added_zones: list[list[Any]] = []
+    for rz in _find_children(routed_root, "zone"):
+        sig = _zone_geometry_sig(rz)
+        is_teardrop_zone = _find_first(rz, "teardrop") is not None
+        if sig in orig_zone_sigs and not is_teardrop_zone:
+            continue
+        if is_teardrop_zone and sig in orig_zone_sigs:
+            continue
+        # Remap net and net_name cleanly back to original board
+        zn_node = _find_first(rz, "net")
+        if zn_node and len(zn_node) >= 2:
+            rid_val = int(str(zn_node[1]))
+            if rid_val not in routed_id_to_orig_id:
+                raise ValueError(f"Routed zone references unknown net ID {rid_val}.")
+            oid_val = routed_id_to_orig_id[rid_val]
+            zn_node[1] = str(oid_val)
+            zn_name = _find_first(rz, "net_name")
+            if zn_name and len(zn_name) >= 2:
+                zn_name[1] = _QuotedStr(orig_id_to_name.get(oid_val, ""))
+        else:
+            zn_name = _find_first(rz, "net_name")
+            if zn_name and len(zn_name) >= 2:
+                rnm = str(zn_name[1])
+                if rnm in scrub_to_orig_net:
+                    zn_name[1] = _QuotedStr(scrub_to_orig_net[rnm])
+        # Strip stale filled_polygon so KiCad refills fresh on pressing B
+        cleaned_rz = [
+            sub for sub in rz if not (isinstance(sub, list) and sub and str(sub[0]) == "filled_polygon")
+        ]
+        added_zones.append(cleaned_rz)
+
+    # Preserve cloud teardrops config block if present in routed setup and absent in original
+    routed_setup = _find_first(routed_root, "setup")
+    routed_teardrops = _find_first(routed_setup, "teardrops") if routed_setup else None
+
+    # 5. Preserve original board verbatim, replacing only copper and clearing stale zone fills
     new_root: list[Any] = [orig_root[0]]
     for child in orig_root[1:]:
         if isinstance(child, list) and child:
@@ -984,8 +1339,13 @@ def rehydrate_routed_pcb(
                 ]
                 new_root.append(cleaned_zone)
                 continue
+            if tag == "setup" and routed_teardrops is not None and _find_first(child, "teardrops") is None:
+                child = list(child) + [routed_teardrops]
+                new_root.append(child)
+                continue
         new_root.append(child)
 
+    new_root.extend(added_zones)
     new_root.extend(routed_copper)
     rehydrated_text = dump_sexpr(new_root, 0) + "\n"
 
@@ -994,6 +1354,7 @@ def rehydrate_routed_pcb(
         "segments_merged": seg_cnt,
         "vias_merged": via_cnt,
         "arcs_merged": arc_cnt,
+        "zones_added": len(added_zones),
         "max_footprint_drift_mm": round(max_drift, 6),
         "netlist_parity_ok": True,
     }
@@ -1006,7 +1367,7 @@ def run_offline_preflight_audit(pcb_path: str) -> dict[str, Any]:
         raise FileNotFoundError(f"PCB file not found: {pcb_path}")
 
     text = p.read_text(encoding="utf-8", errors="replace")
-    top = parse_sexpr(text)
+    top = parse_sexpr(text, allow_hash_comments=False)
     if not top or not isinstance(top[0], list) or str(top[0][0]) != "kicad_pcb":
         raise ValueError("Invalid KiCad PCB file: missing (kicad_pcb ...) root.")
     root = top[0]
@@ -1135,9 +1496,12 @@ def _cli_main(argv: list[str] | None = None) -> int:
         (out_dir / "blind_copper_board.kicad_pcb").write_text(res["scrubbed_pcb_text"], encoding="utf-8")
         if res.get("scrubbed_pro_text") is not None:
             (out_dir / "blind_copper_board.kicad_pro").write_text(res["scrubbed_pro_text"], encoding="utf-8")
-        if res.get("scrubbed_dru_text") is not None:
+        if res.get("scrubbed_dru_text"):
             (out_dir / "blind_copper_board.kicad_dru").write_text(res["scrubbed_dru_text"], encoding="utf-8")
-        (out_dir / "scrub_map.json").write_text(json.dumps(res["scrub_map"], indent=2) + "\n", encoding="utf-8")
+        map_path = out_dir / "scrub_map.json"
+        fd = os.open(str(map_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as mf:
+            mf.write(json.dumps(res["scrub_map"], indent=2) + "\n")
         print(build_outbound_inspection_report(res, max_preview_lines=20))
         return 0
     if args.cmd == "rehydrate":

@@ -173,13 +173,17 @@ class TestScrubberRoundtrip(unittest.TestCase):
             ):
                 self.assertNotIn(secret, combined, f"Secret IP leaked: {secret}")
 
-            # 2. Diff-pair _P/_N suffixes and GND/PWR roles preserved deterministically
+            # 2. Diff-pair _P/_N suffixes and solver-compatible GND/VCC/Default/RF_50R preserved
             o2s = smap["orig_to_scrub_net"]
             self.assertEqual(o2s["USB_HOST_D+"], "DIFF_001_P")
             self.assertEqual(o2s["USB_HOST_D-"], "DIFF_001_N")
-            self.assertTrue(o2s["GND"].startswith("GND_"))
-            self.assertTrue(o2s["+3V3_BATT_KILL"].startswith("PWR_"))
+            self.assertEqual(o2s["GND"], "GND")
+            self.assertTrue(o2s["+3V3_BATT_KILL"].startswith("VCC_"))
             self.assertTrue(o2s["AES_KEY_SPI_MOSI"].startswith("N_"))
+
+            # Footprint lib ID anonymized too
+            self.assertNotIn("LQFP-48_7x7mm_P0.5mm", combined)
+            self.assertIn("FP_0001", s_pcb)
 
             # 3. .kicad_pro materialized netclass_patterns -> explicit assignments and cleared patterns
             pro_obj = json.loads(s_pro)
@@ -191,10 +195,12 @@ class TestScrubberRoundtrip(unittest.TestCase):
             self.assertEqual(assign["DIFF_001_P"], assign["DIFF_001_N"])
             self.assertIn(o2s["+3V3_BATT_KILL"], assign)
 
-            # 4. .kicad_dru selectors remapped AND unmappable wildcard warned
+            # 4. .kicad_dru selectors remapped AND unmappable wildcard rule omitted + warned
             self.assertIn(f"A.inNet('{o2s['AES_KEY_SPI_MOSI']}')", s_dru)
             self.assertIn("B.NetClass == 'NC_", s_dru)
             self.assertIn("A.Reference == 'C_0001'", s_dru)
+            self.assertIn("A.inDiffPair('DIFF_001')", s_dru)
+            self.assertNotIn("AES_*", s_dru)
             self.assertTrue(any("wildcard" in w.lower() for w in res["warnings"]))
 
             # 5. Outbound byte inspector is plain ASCII and reports zero .kicad_sch
@@ -257,9 +263,11 @@ class TestScrubberRoundtrip(unittest.TestCase):
                     self.assertNotIn("STM32H743", txt)
                     self.assertNotIn("acme_secret_rev3", txt)
 
-            # Confirm scrub map saved locally with 0600 mode
+            # Confirm scrub map saved outside Git tree under cache dir with 0600 mode
             smap_path = Path(plugin.scrub_map_path_for_board(str(pcb)))
             self.assertTrue(smap_path.is_file())
+            self.assertNotEqual(smap_path.parent.resolve(), pcb.parent.resolve())
+            self.assertEqual(os.stat(smap_path).st_mode & 0o777, 0o600)
 
             # Test automatic rehydration on import_routed_file_safely
             scrub_res = scrubber.scrub_kicad_project(str(pcb))
@@ -363,6 +371,155 @@ class TestScrubberRoundtrip(unittest.TestCase):
             self.assertEqual(reh_uncon, 0, f"Unconnected items after rehydration: {reh_uncon}")
             self.assertEqual(reh_uncon, orig_uncon)
             self.assertEqual(reh_err, orig_err, f"DRC error delta after rehydration: orig={orig_err} reh={reh_err}")
+
+    def test_v141_leak_fixes_and_fail_closed_dru(self):
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            pcb = tdir / "leakboard.kicad_pcb"
+            pro = tdir / "leakboard.kicad_pro"
+            dru = tdir / "leakboard.kicad_dru"
+            pcb.write_text(
+                """(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (net 1 "GND")
+  (net 2 "AGND")
+  (net 3 "SECRET_SPI#1")
+  (net_class "VendorCustomClass" "Top Secret Class Desc" (add_net "SECRET_SPI#1"))
+  (embedded_files (file (name "secret_datasheet.pdf") (data "AAA")))
+  (group "SECRET_CRYPTO_BLOCK" (uuid "0001"))
+  (table (name "SECRET_BOM_TABLE"))
+  (dimension (type aligned) (layer "Dwgs.User"))
+  (gr_text "SECRET_COPPER_LOGO" (at 5 5 0) (layer "F.Cu"))
+  (gr_text "SECRET_DWGS_NOTE" (at 5 6 0) (layer "Dwgs.User"))
+  (gr_text "SECRET_MASK_TEXT" (at 5 7 0) (layer "F.Mask"))
+  (footprint "VendorSecretLib:CryptoChip_V9" (layer "F.Cu") (at 10 10 -90)
+    (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS"))
+    (property "Value" "TOPSECRET_PART" (at 0 0 0) (layer "F.Fab"))
+    (property "Footprint" "VendorSecretLib:CryptoChip_V9" (at 0 0 0) (layer "F.Fab"))
+    (fp_text_box "SECRET_BOX_TEXT" (layer "F.Fab"))
+    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 3 "SECRET_SPI#1") (pinfunction "AES_KEY_IN") (pintype "input"))
+    (pad "2" smd rect (at 1 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "GND"))
+    (zone (net 1) (net_name "GND") (name "SECRET_KEEPOUT") (layer "F.Cu") (keepout (tracks not_allowed)))
+  )
+  (gr_rect (start 0 0) (end 20 20) (layer "Edge.Cuts"))
+)
+""",
+                encoding="utf-8",
+            )
+            pro.write_text(
+                json.dumps({
+                    "meta": {"filename": "leakboard.kicad_pro", "version": 1},
+                    "sheets": [["SECRET_SHEET_NAME", "secret.kicad_sch"]],
+                    "erc": {"rule_severities": {"SECRET_ERC": "error"}},
+                    "pcbnew": {"last_paths": {"netlist": "/home/secret/proj.net"}},
+                    "net_settings": {
+                        "classes": [
+                            {"name": "Default", "clearance": 0.15},
+                            {"name": "RF_50R", "clearance": 0.2, "track_width": 0.35},
+                        ],
+                        "netclass_assignments": {
+                            "ORPHAN_STALE_NET_NAME": ["Default"],
+                            "SECRET_SPI#1": ["RF_50R"],
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            # Malformed .kicad_dru must FAIL CLOSED (return empty, not raw text!)
+            dru.write_text('(rule "SECRET_UNPARSED_RULE" (condition "A.inNet(\'SECRET_LEAK\')"', encoding="utf-8")
+
+            res = scrubber.scrub_kicad_project(str(pcb))
+            combined = "\n".join([res["scrubbed_pcb_text"], res["scrubbed_pro_text"] or "", res["scrubbed_dru_text"] or ""])
+            for leak in (
+                "VendorCustomClass", "Top Secret Class Desc", "secret_datasheet.pdf",
+                "SECRET_CRYPTO_BLOCK", "SECRET_BOM_TABLE", "SECRET_COPPER_LOGO",
+                "SECRET_DWGS_NOTE", "SECRET_MASK_TEXT", "VendorSecretLib", "CryptoChip_V9",
+                "TOPSECRET_PART", "SECRET_BOX_TEXT", "AES_KEY_IN", "SECRET_KEEPOUT",
+                "SECRET_SHEET_NAME", "SECRET_ERC", "/home/secret/proj.net",
+                "ORPHAN_STALE_NET_NAME", "SECRET_UNPARSED_RULE", "SECRET_LEAK", "SECRET_SPI#1",
+            ):
+                self.assertNotIn(leak, combined, f"IP leaked: {leak}")
+
+            # Preserved: GND, secondary AGND, RF_50R, and keepout geometry!
+            self.assertEqual(res["scrub_map"]["orig_to_scrub_net"]["GND"], "GND")
+            self.assertEqual(res["scrub_map"]["orig_to_scrub_net"]["AGND"], "AGND")
+            self.assertIn("RF_50R", res["scrubbed_pro_text"])
+            self.assertIn("keepout", res["scrubbed_pcb_text"])
+            self.assertEqual(res["scrubbed_dru_text"], "")
+
+            # Unterminated EOF quote must raise ValueError
+            with self.assertRaises(ValueError):
+                scrubber.parse_sexpr('(kicad_pcb (net 1 "UNTERMINATED))')
+
+    def test_v141_rehydrate_compacted_net_ids_mod360_and_cloud_zones(self):
+        with tempfile.TemporaryDirectory() as td:
+            pcb, _pro, _dru, _sch = _make_synthetic_project(Path(td))
+            orig_txt = pcb.read_text(encoding="utf-8")
+            res = scrubber.scrub_kicad_project(str(pcb))
+            smap = res["scrub_map"]
+            scrub_aes = smap["orig_to_scrub_net"]["AES_KEY_SPI_MOSI"]
+            scrub_3v3 = smap["orig_to_scrub_net"]["+3V3_BATT_KILL"]
+
+            # Simulate cloud net-ID swap (net 2 <-> net 3), angle -90 vs 270 parity, plus added teardrop zone
+            routed_scrub = (
+                res["scrubbed_pcb_text"]
+                .replace(f'(net 2 "{scrub_3v3}")', f'(net 99 "{scrub_3v3}")')
+                .replace(f'(net 3 "{scrub_aes}")', f'(net 2 "{scrub_aes}")')
+                .replace(f'(net 99 "{scrub_3v3}")', f'(net 3 "{scrub_3v3}")')
+                .replace("(at 20 20 0)", "(at 20 20 360)")
+            )
+            routed_scrub = routed_scrub[:-2] + (
+                '\n  (segment (start 19 20) (end 21 20) (width 0.25) (layer "F.Cu") (net 2))'
+                '\n  (zone (net 2) (net_name "' + scrub_aes + '") (layer "F.Cu") (teardrop (enabled yes))'
+                '\n    (polygon (pts (xy 18 18) (xy 19 18) (xy 19 19) (xy 18 19))))\n)\n'
+            )
+            reh = scrubber.rehydrate_routed_pcb(orig_txt, routed_scrub, smap)
+            self.assertTrue(reh["netlist_parity_ok"])
+            self.assertEqual(reh["zones_added"], 1)
+            r_txt = reh["rehydrated_pcb_text"]
+            # Routed net 2 was scrub_aes -> MUST map back to ORIGINAL net 3 ("AES_KEY_SPI_MOSI")!
+            seg_nodes = [
+                c for c in scrubber.parse_sexpr(r_txt)[0]
+                if isinstance(c, list) and c and str(c[0]) == "segment"
+            ]
+            self.assertEqual(len(seg_nodes), 1)
+            seg_net = scrubber._find_first(seg_nodes[0], "net")
+            self.assertEqual(str(seg_net[1]), "3")
+            self.assertIn('(net_name "AES_KEY_SPI_MOSI")', r_txt)
+            self.assertIn("teardrop", r_txt)
+
+            # Layer flip MUST fail closed
+            flipped = routed_scrub.replace('(layer "F.Cu")', '(layer "B.Cu")', 1)
+            self.assertNotEqual(flipped, routed_scrub)
+            with self.assertRaises(ValueError):
+                scrubber.rehydrate_routed_pcb(orig_txt, flipped, smap)
+
+    def test_v141_import_guard_refuses_mismatched_board_and_zip_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            pcb, _pro, _dru, _sch = _make_synthetic_project(Path(td))
+            orig_bytes = pcb.read_bytes()
+            scrub_res = scrubber.scrub_kicad_project(str(pcb))
+            smap_path = plugin._write_private_json_atomic(
+                plugin.scrub_map_path_for_board(str(pcb)), scrub_res["scrub_map"]
+            )
+
+            # Completely unrelated board MUST be refused (not overwrite real board!)
+            bogus = Path(td) / "unrelated.kicad_pcb"
+            bogus.write_text('(kicad_pcb (version 20240108) (net 0 "") (net 1 "OTHER_BOARD_NET"))\n', encoding="utf-8")
+            ok, msg = plugin.import_routed_file_safely(str(pcb), str(bogus), scrub_map_path=smap_path)
+            self.assertFalse(ok)
+            self.assertIn("Refusing to overwrite", msg)
+            self.assertEqual(pcb.read_bytes(), orig_bytes)
+
+            # Oversized ZIP member (> MAX_PCB_BYTES) must fail closed
+            with mock.patch.object(plugin, "MAX_PCB_BYTES", 64):
+                big_zip = Path(td) / "big.zip"
+                with zipfile.ZipFile(big_zip, "w") as zf:
+                    zf.writestr("big.kicad_pcb", b"x" * 128)
+                ok2, msg2 = plugin.import_routed_file_safely(str(pcb), str(big_zip), scrub_map_path=smap_path)
+                self.assertFalse(ok2)
+                self.assertIn("safety limit", msg2)
 
 
 if __name__ == "__main__":

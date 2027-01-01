@@ -1,4 +1,4 @@
-# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.0)
+# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.1)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com/route)
 [![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com/route)
@@ -24,10 +24,10 @@ This plugin runs a local pre-flight check, saves a timestamped `.kicad_pcb.backu
 
 ### Honest Scope & Three Common Questions
 
-- **Supported today:** 2-layer through-via boards (`<= 600` pads) and 4-layer split-plane / QFN designs (`<= 600` pads). Boards over 4 layers or 600 pads belong in the Phase 2 early-access queue at `calligraphysystems.com`. Curved-arc traces are not included. Lock pre-routed discrete RF front-ends and high-voltage creepage traces before running.
+- **Supported today:** `2L-4L <= 600` pads self-serve copper (`$19-$49`), `4L` turnkey (`$149-$295`), pre-flight-qualified `6L-8L <= 1,300` pads auto (`$495-$1,495`), and `10L-16L` or denser boards scoped directly (`$1,495+` Concierge). Curved-arc traces are not included. Lock pre-routed discrete RF front-ends and high-voltage creepage traces before running.
 - **Does it still pass after pressing `B` in KiCad?** Yes - every board is refilled and checked with `kicad-cli pcb drc --severity-all` before you pay.
 - **Will it move my parts or break my project?** No - `0.00000 mm` footprint drift on placed boards, verbatim rule binding on `.zip` uploads, and a timestamped `.kicad_pcb.backup_*` ready for `File -> Revert`.
-- **What happens to my private files?** Zero network calls on launch, zero plugin telemetry, and **Blind-Copper Mode** is enabled by default. Keep `.kicad_sch` offline: our auditable MIT scrubber (`plugins/calligraphy_scrubber.py`) strips MPNs, BOM values, silkscreen, title blocks, and 3D model paths locally, pseudonymizes net names across `.kicad_pcb`/`.kicad_pro`/`.kicad_dru`, lets you inspect the exact outbound bytes before sending, and re-hydrates returned copper locally. Server-side, jobs have no user accounts, zero AI training, and auto-purge after download or within 24 hours. See [calligraphyeda.com/security](https://calligraphyeda.com/security) and the [pre-signed Mutual NDA (PDF)](https://calligraphyeda.com/legal/nda.pdf).
+- **What happens to my private files?** Zero network calls on launch, zero plugin telemetry, and **Blind-Copper Mode** is enabled by default. Keep `.kicad_sch` offline: our auditable MIT scrubber (`plugins/calligraphy_scrubber.py`) strips MPNs, BOM values, footprint library IDs, pinfunctions, embedded files, silkscreen, title blocks, and 3D model paths locally, pseudonymizes net names across `.kicad_pcb`/`.kicad_pro`/`.kicad_dru`, lets you inspect the exact outbound bytes before sending, and re-hydrates returned copper locally with name-resolved net IDs. Server-side, jobs have no user accounts, zero AI training, and auto-purge after download or within 24 hours. See [calligraphyeda.com/security](https://calligraphyeda.com/security) and [Terms of Service](https://calligraphyeda.com/legal/tos). Commercial NDA available on request via `support@calligraphyeda.com`.
 
 ### Download & Verify Real Routed KiCad Boards Right Now
 
@@ -43,11 +43,12 @@ Browse all **25 verified Proof Wall boards (`14x 4L + 11x 2L`, `9` poured planes
 
 ---
 
-## What's New in `v1.4.0`
+## What's New in `v1.4.1`
 
-- **MIT Client-Side Blind-Copper IP Scrubber (`plugins/calligraphy_scrubber.py`):** Zero-dependency S-expression scrubber that runs 100% offline before anything leaves your laptop. Never reads `.kicad_sch`, strips title blocks, silkscreen/fab/user text, MPNs, BOM values, and 3D model paths, and pseudonymizes net names, custom netclasses, and reference designators consistently across `.kicad_pcb`, `.kicad_pro` (materializing `netclass_patterns`), and `.kicad_dru` while preserving `_P`/`_N` diff-pair suffixes and ground/power zone bindings.
-- **Exact Outbound Byte Inspector (Offline):** Preview the exact anonymized payload, byte count, stripped-item counts, and any `.kicad_dru` warnings before clicking Send.
-- **Zero-Network Launch & Local Re-Hydration:** Opening the plugin makes **0 outbound network calls** and sends **0 telemetry**. Returned copper (`segment`, `via`, `arc`) merges back into your untouched original `.kicad_pcb` locally (`0.000000 mm` drift check + timestamped `.backup_*`) ready for `B` zone refill and native KiCad DRC.
+- **Hardened Blind-Copper Scrubber (`v1.1.0`):** Strips footprint library IDs (`FP_0001`), `(property "Footprint")`, pad `pinfunction`/`pintype`, `embedded_files`, `group`, `table`, `dimension`, nested `fp_text_box`, and graphic text on `Dwgs.User`/`F.Cu`/`B.Cu`/`F.Mask`/`B.Mask` while preserving keepout zones and solver-compatible `GND`/`VCC_NNN`/`Default`/`RF_50R` bindings.
+- **Name-Resolved Safe Re-Hydration & Cloud Zone Preservation:** Resolves routed net IDs by name (`routed_id -> scrub_name -> orig_name -> orig_id`) to prevent silent net-shorting on net compaction, checks footprint layer + angle modulo 360, and preserves cloud-added `teardrops`/zones.
+- **KiCad 9/10/11 Native UI Fallback (`tkinter`):** Adds a complete stdlib `tkinter` interactive dialog when `wxPython` is absent in KiCad's isolated `kipy` IPC venv, with async cloud quote fetching.
+- **Hardened Local Storage & Fail-Closed Guards:** Moves `scrub_map` out of your Git tree into atomic `0600` `~/.cache/calligraphy/scrub_maps/` (with per-job copies), caps `.kicad_pcb` decompression at 32 MiB, refuses to overwrite real boards with mismatched anonymized returns, and defaults `showcase_opt_in` strictly to `False`.
 - **Standalone CLI:**
   ```bash
   python3 plugins/calligraphy_scrubber.py preflight my_board.kicad_pcb
@@ -55,6 +56,10 @@ Browse all **25 verified Proof Wall boards (`14x 4L + 11x 2L`, `9` poured planes
   python3 plugins/calligraphy_scrubber.py scrub     my_board.kicad_pcb --out-dir ./scrubbed_out
   python3 plugins/calligraphy_scrubber.py rehydrate my_board.kicad_pcb ./routed.kicad_pcb ./scrubbed_out/scrub_map.json --out ./my_board_routed.kicad_pcb
   ```
+
+## Previous Release (`v1.4.0`)
+
+- Introduced the MIT Client-Side Blind-Copper IP Scrubber, Offline Outbound Byte Inspector, and Zero-Network Launch.
 
 ## Previous Release (`v1.3.0`)
 

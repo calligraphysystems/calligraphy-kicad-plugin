@@ -36,24 +36,24 @@
       ],
       "versions": [
         {
-          "version": "1.4.0",
+          "version": "1.4.1",
           "status": "stable",
           "kicad_version": "9.0",
           "runtime": "ipc",
-          "download_url": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/releases/download/v1.4.0/calligraphy-kicad-plugin-1.4.0.zip",
-          "download_sha256": "e2d09430b52114cc7ab9f5652039ad978036aab8cc7555ff9326a3cd99bb33cb",
-          "download_size": 35826,
-          "install_size": 112031
+          "download_url": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/releases/download/v1.4.1/calligraphy-kicad-plugin-1.4.1.zip",
+          "download_sha256": "fe45c534f42ab0fcd53f47596a68e0ea35df7b7cf378eaddaacb5b9a7d94549d",
+          "download_size": 42163,
+          "install_size": 146198
         },
         {
-          "version": "1.2.1",
+          "version": "1.4.1",
           "status": "stable",
           "kicad_version": "8.0",
           "runtime": "swig",
-          "download_url": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/releases/download/v1.2.1/calligraphy-kicad-plugin-1.2.1.zip",
-          "download_sha256": "21ac5a04f5db2abef4227de4393fb0b39afc17b368e0087e6b93b53101e12195",
-          "download_size": 16650,
-          "install_size": 40981
+          "download_url": "https://github.com/calligraphysystems/calligraphy-kicad-plugin/releases/download/v1.4.1/calligraphy-kicad-plugin-1.4.1.zip",
+          "download_sha256": "fe45c534f42ab0fcd53f47596a68e0ea35df7b7cf378eaddaacb5b9a7d94549d",
+          "download_size": 42163,
+          "install_size": 146198
         }
       ]
     }

@@ -1,13 +1,15 @@
 """
-Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.4.0
+Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.4.1
 Dual-Path IPC API (kipy for KiCad 9/10/11) & Legacy SWIG Fallback (KiCad 8/9/10)
 Zero-Network Local Pre-Flight, MIT Blind-Copper IP Scrubber, Byte Inspector & 0-DRC Routing Bridge
 https://calligraphyeda.com
 """
 
 import base64
+import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -47,9 +49,12 @@ except ImportError:
     wx = None
 
 
-PLUGIN_VERSION = "1.4.0"
+PLUGIN_VERSION = "1.4.1"
 FOUNDRY_BASE_URL = os.environ.get("CALLIGRAPHY_FOUNDRY_URL", "https://calligraphyeda.com").rstrip("/")
 CONFIG_PATH = os.path.expanduser("~/.calligraphy_kicad_plugin.json")
+SCRUB_MAP_CACHE_DIR = os.path.expanduser("~/.cache/calligraphy/scrub_maps")
+MAX_PCB_BYTES = 32 * 1024 * 1024
+MAX_ZIP_BYTES = 64 * 1024 * 1024
 
 
 class FoundryAPIError(RuntimeError):
@@ -509,17 +514,55 @@ def trigger_ipc_board_reload(ipc_board) -> bool:
         return False
 
 
-def scrub_map_path_for_board(board_path: str) -> str:
-    """Return the local-only reverse-lookup map path kept beside the user's board."""
-    return f"{board_path}.calligraphy_scrub_map.json"
+def _write_private_json_atomic(abs_path: str, data: dict) -> str:
+    """Atomically write JSON with 0o600 permissions from creation (never world-readable)."""
+    target = os.path.abspath(os.path.expanduser(abs_path))
+    parent = os.path.dirname(target)
+    if parent:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+    tmp_path = f"{target}.tmp.{os.getpid()}.{time.time_ns()}"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return target
+
+
+def scrub_map_path_for_board(board_path: str, job_id: str = "") -> str:
+    """Return the local-only reverse-lookup map path under ~/.cache/calligraphy/scrub_maps/."""
+    abs_board = os.path.abspath(os.path.expanduser(board_path))
+    board_hash = hashlib.sha256(abs_board.encode("utf-8")).hexdigest()[:16]
+    cache_dir = os.path.abspath(os.path.expanduser(SCRUB_MAP_CACHE_DIR))
+    if job_id:
+        safe_job = re.sub(r"[^A-Za-z0-9._-]", "_", str(job_id))[:64]
+        return os.path.join(cache_dir, f"{board_hash}_{safe_job}.json")
+    return os.path.join(cache_dir, f"{board_hash}.json")
 
 
 def _prepare_upload_payload(board_path: str, blind_copper_mode: bool = False) -> tuple[dict, str]:
     """Prepare API upload fields (`filename`, `pcb_text` or `upload_b64`).
 
     When `blind_copper_mode=True`, runs the MIT offline S-expression scrubber,
-    writes the reverse-lookup map strictly to local disk, and sends ONLY scrubbed
-    copper geometry + rules (zero `.kicad_sch`, zero MPNs, zero real net names).
+    writes the reverse-lookup map strictly to `~/.cache/calligraphy/scrub_maps/`
+    with atomic `0600` permissions, and sends ONLY scrubbed copper geometry + rules
+    (zero `.kicad_sch`, zero MPNs, zero footprint library IDs, zero real net names).
     """
     if not blind_copper_mode:
         with open(board_path, "r", encoding="utf-8", errors="replace") as fh:
@@ -528,12 +571,7 @@ def _prepare_upload_payload(board_path: str, blind_copper_mode: bool = False) ->
 
     scrub_res = scrubber.scrub_kicad_project(board_path)
     smap_path = scrub_map_path_for_board(board_path)
-    with open(smap_path, "w", encoding="utf-8") as fh:
-        json.dump(scrub_res["scrub_map"], fh, indent=2)
-    try:
-        os.chmod(smap_path, 0o600)
-    except OSError:
-        pass
+    _write_private_json_atomic(smap_path, scrub_res["scrub_map"])
 
     if scrub_res.get("has_companion_rules"):
         zbytes = scrubber.build_outbound_zip_bytes(scrub_res, base_name="blind_copper_board")
@@ -565,6 +603,16 @@ def request_preflight_quote(board_path: str, blind_copper_mode: bool = False) ->
         max_transient_retries=2,
     )
     if smap_path and isinstance(resp, dict):
+        job_id = str(resp.get("job_id") or "").strip()
+        if job_id and os.path.isfile(smap_path):
+            try:
+                with open(smap_path, "r", encoding="utf-8") as mf:
+                    smap_data = json.load(mf)
+                job_smap_path = scrub_map_path_for_board(board_path, job_id=job_id)
+                _write_private_json_atomic(job_smap_path, smap_data)
+                smap_path = job_smap_path
+            except Exception:
+                pass
         resp.setdefault("scrub_map_path", smap_path)
         resp.setdefault("blind_copper_mode", True)
     return resp
@@ -595,6 +643,16 @@ def submit_routing_job(
         timeout=240,
     )
     if smap_path and isinstance(resp, dict):
+        job_id = str(resp.get("job_id") or "").strip()
+        if job_id and os.path.isfile(smap_path):
+            try:
+                with open(smap_path, "r", encoding="utf-8") as mf:
+                    smap_data = json.load(mf)
+                job_smap_path = scrub_map_path_for_board(board_path, job_id=job_id)
+                _write_private_json_atomic(job_smap_path, smap_data)
+                smap_path = job_smap_path
+            except Exception:
+                pass
         resp.setdefault("scrub_map_path", smap_path)
         resp.setdefault("blind_copper_mode", True)
     return resp
@@ -618,6 +676,7 @@ def apply_promo_code(
     promo_code: str,
     customer_email: str,
     repo_url: str = "",
+    showcase_opt_in: bool = False,
 ) -> dict:
     """Apply a promo or open-hardware grant code (e.g. OPENHW) to a completed job."""
     qid = urllib.parse.quote(job_id, safe="")
@@ -629,7 +688,7 @@ def apply_promo_code(
             "promo_code": (promo_code or "").strip(),
             "customer_email": (customer_email or "").strip(),
             "social_or_repo_url": clean_repo,
-            "showcase_opt_in": not bool(clean_repo),
+            "showcase_opt_in": bool(showcase_opt_in),
         },
         headers={"X-Download-Token": download_token},
         timeout=30,
@@ -650,7 +709,9 @@ def download_job_zip(job_id: str, download_token: str, dst_path: str) -> str:
     )
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
-            data = resp.read()
+            data = resp.read(MAX_ZIP_BYTES + 1)
+            if len(data) > MAX_ZIP_BYTES:
+                raise ValueError(f"Downloaded ZIP archive exceeds {MAX_ZIP_BYTES // (1024 * 1024)} MiB safety limit.")
     except urllib.error.HTTPError as exc:
         err_msg = f"HTTP {exc.code}: {exc.reason}"
         try:
@@ -776,25 +837,84 @@ def format_report_text(
         "Strict Completion Guarantee:",
         "  Every routed board is verified post-zone-fill with native KiCad 8/9/10/11 DRC",
         "  (0 unconnected items, 0 copper DRC errors, 0 SMD via-in-pad, pure 45-deg copper).",
-        f"  Security & Mutual NDA: {FOUNDRY_BASE_URL}/security",
+        f"  Security & Privacy : {FOUNDRY_BASE_URL}/security",
     ]
     return "\n".join(lines)
 
 
 def _read_pcb_bytes_from_source(source_path: str) -> tuple[bytes, str]:
-    """Read `.kicad_pcb` bytes from a `.zip` bundle or direct `.kicad_pcb` file."""
+    """Read `.kicad_pcb` bytes from a `.zip` bundle or direct `.kicad_pcb` file with size caps."""
     if source_path.lower().endswith(".zip"):
         with zipfile.ZipFile(source_path, "r") as zf:
             pcb_members = [m for m in zf.namelist() if m.lower().endswith(".kicad_pcb") and not m.startswith("__MACOSX")]
             if not pcb_members:
                 raise ValueError("No .kicad_pcb file found inside the selected .zip archive.")
             member = pcb_members[0]
+            info = zf.getinfo(member)
+            if info.file_size > MAX_PCB_BYTES:
+                raise ValueError(
+                    f"Selected .kicad_pcb inside ZIP exceeds {MAX_PCB_BYTES // (1024 * 1024)} MiB safety limit."
+                )
             with zf.open(member) as src_f:
-                return src_f.read(), os.path.basename(member)
+                data = src_f.read(MAX_PCB_BYTES + 1)
+                if len(data) > MAX_PCB_BYTES:
+                    raise ValueError(
+                        f"Selected .kicad_pcb inside ZIP exceeds {MAX_PCB_BYTES // (1024 * 1024)} MiB safety limit."
+                    )
+                return data, os.path.basename(member)
     if source_path.lower().endswith(".kicad_pcb"):
+        if os.path.getsize(source_path) > MAX_PCB_BYTES:
+            raise ValueError(
+                f"Selected .kicad_pcb exceeds {MAX_PCB_BYTES // (1024 * 1024)} MiB safety limit."
+            )
         with open(source_path, "rb") as src_f:
-            return src_f.read(), os.path.basename(source_path)
+            data = src_f.read(MAX_PCB_BYTES + 1)
+            if len(data) > MAX_PCB_BYTES:
+                raise ValueError(
+                    f"Selected .kicad_pcb exceeds {MAX_PCB_BYTES // (1024 * 1024)} MiB safety limit."
+                )
+            return data, os.path.basename(source_path)
     raise ValueError("Please choose a .kicad_pcb file or a Calligraphy delivery .zip bundle.")
+
+
+def _write_bytes_atomic(target_path: str, data: bytes) -> None:
+    abs_path = os.path.abspath(target_path)
+    tmp_path = f"{abs_path}.tmp.{os.getpid()}.{time.time_ns()}"
+    with open(tmp_path, "wb") as tf:
+        tf.write(data)
+    try:
+        os.replace(tmp_path, abs_path)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _extract_board_net_and_fp_names(pcb_text: str) -> tuple[set[str], set[str]]:
+    """Extract non-empty net names and footprint library identifiers from a `.kicad_pcb` string."""
+    net_names: set[str] = set()
+    fp_names: set[str] = set()
+    try:
+        top = scrubber.parse_sexpr(pcb_text, allow_hash_comments=False)
+        if top and isinstance(top[0], list) and str(top[0][0]) == "kicad_pcb":
+            for child in top[0][1:]:
+                if not isinstance(child, list) or not child:
+                    continue
+                tag = str(child[0])
+                if tag == "net" and len(child) >= 3 and str(child[1]) != "0":
+                    nm = str(child[2])
+                    if nm:
+                        net_names.add(nm)
+                elif tag == "footprint" and len(child) >= 2:
+                    fp = str(child[1])
+                    if fp:
+                        fp_names.add(fp)
+    except Exception:
+        pass
+    return net_names, fp_names
 
 
 def import_routed_file_safely(
@@ -803,7 +923,11 @@ def import_routed_file_safely(
     ipc_board=None,
     scrub_map_path: str | None = None,
 ) -> tuple[bool, str]:
-    """Safely back up current_board_path, re-hydrate scrubbed copper if applicable, and reload."""
+    """Safely back up current_board_path, re-hydrate scrubbed copper if applicable, and reload.
+
+    Fails closed when a local `scrub_map` exists and the incoming board neither matches
+    the scrubbed tokens nor matches the original board's real net names.
+    """
     if not os.path.isfile(source_path):
         return False, f"Selected file does not exist: {source_path}"
 
@@ -828,27 +952,41 @@ def import_routed_file_safely(
             with open(resolved_map_path, "r", encoding="utf-8") as mf:
                 smap = json.load(mf)
             routed_text = routed_bytes.decode("utf-8", errors="replace")
-            # Re-hydrate only when the incoming file contains anonymized tokens matching the scrub map
-            scrub_tokens = list((smap.get("scrub_to_orig_net") or {}).keys())
-            is_scrubbed_return = any(tok in routed_text for tok in scrub_tokens[:5]) if scrub_tokens else False
+            with open(current_board_path, "r", encoding="utf-8", errors="replace") as of:
+                orig_text = of.read()
+
+            scrub_net_keys = set((smap.get("scrub_to_orig_net") or {}).keys())
+            scrub_fp_keys = set((smap.get("scrub_to_orig_fp") or {}).keys())
+            routed_nets, routed_fps = _extract_board_net_and_fp_names(routed_text)
+            orig_nets, _orig_fps = _extract_board_net_and_fp_names(orig_text)
+
+            has_scrub_fp_match = bool(scrub_fp_keys and (routed_fps & scrub_fp_keys))
+            non_gnd_scrub_nets = {k for k in scrub_net_keys if k not in ("GND", "AGND", "DGND", "PGND")}
+            has_scrub_net_match = bool(
+                (non_gnd_scrub_nets and (routed_nets & non_gnd_scrub_nets))
+                or (not non_gnd_scrub_nets and scrub_net_keys and (routed_nets & scrub_net_keys))
+                or any(tok in routed_text for tok in non_gnd_scrub_nets)
+            )
+            is_scrubbed_return = has_scrub_fp_match or has_scrub_net_match
+
             if is_scrubbed_return:
-                with open(current_board_path, "r", encoding="utf-8", errors="replace") as of:
-                    orig_text = of.read()
                 reh = scrubber.rehydrate_routed_pcb(orig_text, routed_text, smap)
-                with open(current_board_path, "w", encoding="utf-8") as df:
-                    df.write(reh["rehydrated_pcb_text"])
+                _write_bytes_atomic(current_board_path, reh["rehydrated_pcb_text"].encode("utf-8"))
                 rehydrated_note = (
                     f" Re-hydrated {reh['segments_merged']} segs / {reh['vias_merged']} vias into original board "
                     f"(0.000000 mm drift; press B in KiCad to refill zones and verify DRC)."
                 )
             else:
-                with open(current_board_path, "wb") as dst_f:
-                    dst_f.write(routed_bytes)
+                if orig_nets and not (routed_nets & orig_nets):
+                    raise ValueError(
+                        "Incoming .kicad_pcb does not match the local scrub_map or the original board's netlist. "
+                        "Refusing to overwrite your original board."
+                    )
+                _write_bytes_atomic(current_board_path, routed_bytes)
         except Exception as exc:
             return False, f"Re-hydration failed (original untouched; backup at {os.path.basename(backup_path)}): {exc}"
     else:
-        with open(current_board_path, "wb") as dst_f:
-            dst_f.write(routed_bytes)
+        _write_bytes_atomic(current_board_path, routed_bytes)
 
     reloaded = trigger_ipc_board_reload(ipc_board)
     reload_hint = "Board reloaded in KiCad via IPC." if reloaded else "Use File -> Revert in KiCad to reload."
@@ -914,18 +1052,24 @@ if wx is not None:
             grid.Add(lbl_promo, 0, wx.ALIGN_CENTER_VERTICAL)
             grid.Add(self.txt_promo, 1, wx.EXPAND)
 
-            self.lbl_repo = wx.StaticText(self, label="OSS Repo / Project URL (optional):")
+            self.lbl_repo = wx.StaticText(self, label="OSS Repo / Project URL (required for OPENHW):")
             self.txt_repo = wx.TextCtrl(self, value="")
             self.txt_repo.SetToolTip(
-                "Optional GitHub/project URL for the $0.00 OPENHW grant. "
-                "Leave blank to opt into anonymous community showcase."
+                "Public OSI open-hardware repository URL for the $0.00 OPENHW grant."
             )
             if hasattr(self.txt_repo, "SetHint"):
-                self.txt_repo.SetHint("Blank opts into anonymous community showcase")
+                self.txt_repo.SetHint("https://github.com/org/open-hardware-board")
             grid.Add(self.lbl_repo, 0, wx.ALIGN_CENTER_VERTICAL)
             grid.Add(self.txt_repo, 1, wx.EXPAND)
 
             form_box.Add(grid, 0, wx.EXPAND | wx.ALL, 6)
+
+            self.chk_showcase_opt_in = wx.CheckBox(
+                self,
+                label="Optional: allow anonymous routed image in Calligraphy showcase (unchecked by default)",
+            )
+            self.chk_showcase_opt_in.SetValue(False)
+            form_box.Add(self.chk_showcase_opt_in, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
 
             self.chk_terms = wx.CheckBox(
                 self,
@@ -940,13 +1084,13 @@ if wx is not None:
 
             util_row = wx.BoxSizer(wx.HORIZONTAL)
             btn_inspect = wx.Button(self, label="Inspect Outbound Bytes (Offline)...")
-            btn_quote = wx.Button(self, label="Get Live Cloud Quote")
-            btn_security = wx.Button(self, label="Security & Mutual NDA")
+            self.btn_quote = wx.Button(self, label="Get Live Cloud Quote")
+            btn_security = wx.Button(self, label="Security & Privacy")
             btn_inspect.Bind(wx.EVT_BUTTON, self._on_inspect_bytes)
-            btn_quote.Bind(wx.EVT_BUTTON, self._on_get_quote)
+            self.btn_quote.Bind(wx.EVT_BUTTON, self._on_get_quote)
             btn_security.Bind(wx.EVT_BUTTON, self._on_security)
             util_row.Add(btn_inspect, 0, wx.RIGHT, 8)
-            util_row.Add(btn_quote, 0, wx.RIGHT, 8)
+            util_row.Add(self.btn_quote, 0, wx.RIGHT, 8)
             util_row.Add(btn_security, 0, wx.RIGHT, 8)
             sizer.Add(util_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
@@ -1001,18 +1145,35 @@ if wx is not None:
         def _on_get_quote(self, _evt):
             blind = bool(self.chk_blind_copper.GetValue())
             mode_lbl = "scrubbed Blind-Copper payload" if blind else "raw .kicad_pcb"
+            self.btn_quote.Disable()
             self._apply_status_ui(f"Requesting live quote ({mode_lbl})...")
+
+            def _worker():
+                try:
+                    q = request_preflight_quote(self.board_path, blind_copper_mode=blind)
+                    wx.CallAfter(self._finish_quote_ui, q, mode_lbl, "")
+                except Exception as exc:
+                    wx.CallAfter(self._finish_quote_ui, None, mode_lbl, str(exc))
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _finish_quote_ui(self, q, mode_lbl: str, err_txt: str):
+            if self._cancelled:
+                return
             try:
-                q = request_preflight_quote(self.board_path, blind_copper_mode=blind)
-                self.quote = q
-                updated = format_report_text(self.board_path, self.local_stats, q, "", offline_audit=self.offline_audit)
-                self.tc_report.SetValue(updated)
-                if _is_openhw_eligible(q, local_stats=self.local_stats) and not self.txt_promo.GetValue().strip():
-                    self.txt_promo.SetValue("OPENHW")
-                self._apply_status_ui(f"Live quote received via {mode_lbl}.")
-            except Exception as exc:
-                self._apply_status_ui(f"Live quote error: {exc}")
-                wx.MessageBox(f"Live cloud quote failed: {exc}", "Calligraphy EDA - Quote Notice", wx.OK | wx.ICON_WARNING)
+                self.btn_quote.Enable()
+                if q is not None:
+                    self.quote = q
+                    updated = format_report_text(self.board_path, self.local_stats, q, "", offline_audit=self.offline_audit)
+                    self.tc_report.SetValue(updated)
+                    if _is_openhw_eligible(q, local_stats=self.local_stats) and not self.txt_promo.GetValue().strip():
+                        self.txt_promo.SetValue("OPENHW")
+                    self._apply_status_ui(f"Live quote received via {mode_lbl}.")
+                else:
+                    self._apply_status_ui(f"Live quote error: {err_txt}")
+                    wx.MessageBox(f"Live cloud quote failed: {err_txt}", "Calligraphy EDA - Quote Notice", wx.OK | wx.ICON_WARNING)
+            except RuntimeError:
+                pass
 
         def _on_security(self, _evt):
             webbrowser.open(f"{FOUNDRY_BASE_URL}/security")
@@ -1093,6 +1254,7 @@ if wx is not None:
 
             promo_code = self.txt_promo.GetValue().strip()
             repo_url = self.txt_repo.GetValue().strip()
+            showcase_opt_in = bool(self.chk_showcase_opt_in.GetValue())
             blind_copper = bool(self.chk_blind_copper.GetValue())
             requested_sku = (self.quote or {}).get("effective_sku") or (self.quote or {}).get("requested_sku") or "route_2l_micro"
 
@@ -1102,7 +1264,7 @@ if wx is not None:
             self._apply_status_ui(mode_msg)
             self._worker_thread = threading.Thread(
                 target=self._run_routing_worker,
-                args=(email, promo_code, repo_url, requested_sku, blind_copper),
+                args=(email, promo_code, repo_url, requested_sku, blind_copper, showcase_opt_in),
                 daemon=True,
             )
             self._worker_thread.start()
@@ -1124,6 +1286,7 @@ if wx is not None:
             repo_url: str,
             requested_sku: str,
             blind_copper_mode: bool = True,
+            showcase_opt_in: bool = False,
         ):
             try:
                 job = submit_routing_job(
@@ -1193,7 +1356,14 @@ if wx is not None:
                     fd, tmp_zip = tempfile.mkstemp(prefix="calligraphy_", suffix=".zip")
                     os.close(fd)
                     try:
-                        apply_promo_code(job_id, download_token, "OPENHW", email, repo_url=repo_url)
+                        apply_promo_code(
+                            job_id,
+                            download_token,
+                            "OPENHW",
+                            email,
+                            repo_url=repo_url,
+                            showcase_opt_in=showcase_opt_in,
+                        )
                         download_job_zip(job_id, download_token, tmp_zip)
                         ok, msg = import_routed_file_safely(
                             self.board_path,
@@ -1242,6 +1412,256 @@ if wx is not None:
                 ok, msg = import_routed_file_safely(self.board_path, dlg.GetPath(), ipc_board=self.ipc_board)
                 icon = wx.ICON_INFORMATION if ok else wx.ICON_ERROR
                 wx.MessageBox(msg, "Calligraphy EDA - Import Routed Board", wx.OK | icon)
+
+def _run_tkinter_dialog(
+    report_text: str,
+    board_path: str,
+    quote: dict | None = None,
+    ipc_board=None,
+    local_stats: dict | None = None,
+    offline_audit: dict | None = None,
+) -> bool:
+    """Launch a stdlib tkinter dialog when wxPython is unavailable (e.g. KiCad 9 kipy IPC venv)."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, messagebox, scrolledtext
+    except Exception:
+        return False
+
+    try:
+        root = tk.Tk()
+    except Exception:
+        return False
+
+    root.title("Calligraphy EDA - Blind-Copper Pre-Flight & 0-DRC Routing")
+    root.geometry("760x700")
+    state = {"quote": quote, "cancelled": False}
+
+    cfg = load_plugin_config()
+    saved_email = str(cfg.get("customer_email") or "")
+    openhw_ok = _is_openhw_eligible(quote, local_stats=local_stats)
+
+    txt_report = scrolledtext.ScrolledText(root, wrap=tk.NONE, height=18, font=("TkFixedFont", 9))
+    txt_report.insert("1.0", report_text)
+    txt_report.configure(state=tk.DISABLED)
+    txt_report.pack(fill=tk.BOTH, expand=True, padx=10, pady=(10, 6))
+
+    form = tk.LabelFrame(root, text="1-Click Autonomous Routing", padx=8, pady=6)
+    form.pack(fill=tk.X, padx=10, pady=(0, 6))
+
+    var_blind = tk.BooleanVar(value=True)
+    tk.Checkbutton(
+        form,
+        text="Scrub IP locally before upload (Blind-Copper Mode: no .kicad_sch, no MPNs, no real net names)",
+        variable=var_blind,
+        anchor="w",
+    ).pack(fill=tk.X)
+
+    grid = tk.Frame(form)
+    grid.pack(fill=tk.X, pady=4)
+    grid.columnconfigure(1, weight=1)
+
+    tk.Label(grid, text="Email:").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=2)
+    ent_email = tk.Entry(grid)
+    ent_email.insert(0, saved_email)
+    ent_email.grid(row=0, column=1, sticky="ew", pady=2)
+
+    tk.Label(grid, text="Promo Code (optional):").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=2)
+    ent_promo = tk.Entry(grid)
+    if openhw_ok:
+        ent_promo.insert(0, "OPENHW")
+    ent_promo.grid(row=1, column=1, sticky="ew", pady=2)
+
+    tk.Label(grid, text="OSS Repo URL (OPENHW):").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=2)
+    ent_repo = tk.Entry(grid)
+    ent_repo.grid(row=2, column=1, sticky="ew", pady=2)
+
+    var_showcase = tk.BooleanVar(value=False)
+    tk.Checkbutton(
+        form,
+        text="Optional: allow anonymous routed image in Calligraphy showcase (unchecked by default)",
+        variable=var_showcase,
+        anchor="w",
+    ).pack(fill=tk.X)
+
+    var_terms = tk.BooleanVar(value=False)
+    tk.Checkbutton(
+        form,
+        text="I accept Calligraphy EDA Terms & confirm this board is commercial/non-ITAR",
+        variable=var_terms,
+        anchor="w",
+    ).pack(fill=tk.X)
+
+    lbl_status = tk.Label(
+        form,
+        text="Offline audit complete (0 bytes sent). Inspect outbound bytes or request a live quote.",
+        anchor="w",
+        wraplength=700,
+        justify=tk.LEFT,
+    )
+    lbl_status.pack(fill=tk.X, pady=(4, 0))
+
+    def _set_status(msg: str) -> None:
+        if not state["cancelled"]:
+            root.after(0, lambda: lbl_status.config(text=msg))
+
+    def _on_inspect() -> None:
+        try:
+            res = scrubber.scrub_kicad_project(board_path)
+            rpt = scrubber.build_outbound_inspection_report(res, max_preview_lines=100)
+        except Exception as exc:
+            messagebox.showerror("Calligraphy EDA - Byte Inspector", f"Local scrubber inspection failed: {exc}")
+            return
+        win = tk.Toplevel(root)
+        win.title("Exact Outbound Bytes Preview (0 Network Calls Made)")
+        win.geometry("760x560")
+        box = scrolledtext.ScrolledText(win, wrap=tk.NONE, font=("TkFixedFont", 9))
+        box.insert("1.0", rpt)
+        box.configure(state=tk.DISABLED)
+        box.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        tk.Button(win, text="Close Preview", command=win.destroy).pack(anchor="e", padx=10, pady=(0, 10))
+
+    def _on_quote() -> None:
+        blind = bool(var_blind.get())
+        mode_lbl = "scrubbed Blind-Copper payload" if blind else "raw .kicad_pcb"
+        btn_quote.config(state=tk.DISABLED)
+        _set_status(f"Requesting live quote ({mode_lbl})...")
+
+        def _worker() -> None:
+            try:
+                q = request_preflight_quote(board_path, blind_copper_mode=blind)
+                def _ok() -> None:
+                    btn_quote.config(state=tk.NORMAL)
+                    state["quote"] = q
+                    updated = format_report_text(board_path, local_stats or {}, q, "", offline_audit=offline_audit)
+                    txt_report.configure(state=tk.NORMAL)
+                    txt_report.delete("1.0", tk.END)
+                    txt_report.insert("1.0", updated)
+                    txt_report.configure(state=tk.DISABLED)
+                    if _is_openhw_eligible(q, local_stats=local_stats) and not ent_promo.get().strip():
+                        ent_promo.insert(0, "OPENHW")
+                    lbl_status.config(text=f"Live quote received via {mode_lbl}.")
+                root.after(0, _ok)
+            except Exception as exc:
+                err_s = str(exc)
+                def _fail() -> None:
+                    btn_quote.config(state=tk.NORMAL)
+                    lbl_status.config(text=f"Live quote error: {err_s}")
+                    messagebox.showwarning("Calligraphy EDA - Quote Notice", f"Live cloud quote failed: {err_s}")
+                root.after(0, _fail)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_route() -> None:
+        email = ent_email.get().strip()
+        if "@" not in email or "." not in email:
+            messagebox.showwarning("Calligraphy EDA - Email Required", "Please enter a valid engineering email address.")
+            return
+        if not var_terms.get():
+            messagebox.showwarning(
+                "Calligraphy EDA - Confirmation Required",
+                "Please accept Calligraphy EDA Terms and confirm this board is commercial/non-ITAR.",
+            )
+            return
+        c = load_plugin_config()
+        c["customer_email"] = email
+        try:
+            save_plugin_config(c)
+        except Exception:
+            pass
+        promo_code = ent_promo.get().strip()
+        repo_url = ent_repo.get().strip()
+        blind = bool(var_blind.get())
+        showcase_opt = bool(var_showcase.get())
+        req_sku = (state["quote"] or {}).get("effective_sku") or (state["quote"] or {}).get("requested_sku") or "route_2l_micro"
+        btn_route.config(state=tk.DISABLED)
+        _set_status("Scrubbing IP locally and submitting..." if blind else "Submitting board to Calligraphy EDA...")
+
+        def _worker() -> None:
+            try:
+                job = submit_routing_job(board_path, email, requested_sku=req_sku, blind_copper_mode=blind)
+                smap_path = str(job.get("scrub_map_path") or "")
+                jid = str(job.get("job_id") or "")
+                tok = str(job.get("download_token") or job.get("job_access_token") or "")
+                if not jid or not tok:
+                    raise RuntimeError("Foundry API response missing job_id or download_token.")
+                _set_status(f"Job {jid} queued - polling synthesis progress...")
+                while not state["cancelled"]:
+                    prog = poll_job_progress(jid, tok)
+                    st_code = str(prog.get("status") or "")
+                    _set_status(f"[{prog.get('progress_pct', 0)}%] {prog.get('stage_label') or 'Routing...'}")
+                    if st_code == "DEEP_COMPUTE_EXTENDED_CLUSTER_ESCALATION":
+                        url = build_portal_job_url(jid, tok)
+                        root.after(0, lambda: (btn_route.config(state=tk.NORMAL), webbrowser.open(url)))
+                        return
+                    if bool(prog.get("board_revealed")) or st_code == "SYNTHESIS_COMPLETE_100PCT":
+                        break
+                    time.sleep(4.0)
+                if state["cancelled"]:
+                    return
+                portal_url = build_portal_job_url(jid, tok)
+                if promo_code.upper() == "OPENHW":
+                    fd, tmp_zip = tempfile.mkstemp(prefix="calligraphy_", suffix=".zip")
+                    os.close(fd)
+                    try:
+                        apply_promo_code(jid, tok, "OPENHW", email, repo_url=repo_url, showcase_opt_in=showcase_opt)
+                        download_job_zip(jid, tok, tmp_zip)
+                        ok, msg = import_routed_file_safely(board_path, tmp_zip, ipc_board=ipc_board, scrub_map_path=smap_path or None)
+                    finally:
+                        if os.path.exists(tmp_zip):
+                            os.unlink(tmp_zip)
+                    root.after(
+                        0,
+                        lambda: (
+                            btn_route.config(state=tk.NORMAL),
+                            messagebox.showinfo("Calligraphy EDA", msg) if ok else messagebox.showwarning("Calligraphy EDA", msg),
+                        ),
+                    )
+                else:
+                    root.after(0, lambda: (btn_route.config(state=tk.NORMAL), webbrowser.open(portal_url)))
+            except Exception as exc:
+                err_s = f"Routing failed: {exc}"
+                _set_status(err_s)
+                root.after(0, lambda: (btn_route.config(state=tk.NORMAL), messagebox.showwarning("Calligraphy EDA - Notice", err_s)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_import() -> None:
+        sel = filedialog.askopenfilename(
+            title="Select Routed .kicad_pcb or Calligraphy Delivery .zip",
+            filetypes=[("KiCad PCB or Delivery ZIP", "*.kicad_pcb *.zip")],
+        )
+        if not sel:
+            return
+        ok, msg = import_routed_file_safely(board_path, sel, ipc_board=ipc_board)
+        if ok:
+            messagebox.showinfo("Calligraphy EDA - Import Routed Board", msg)
+        else:
+            messagebox.showerror("Calligraphy EDA - Import Routed Board", msg)
+
+    def _on_close() -> None:
+        state["cancelled"] = True
+        root.destroy()
+
+    util_row = tk.Frame(root)
+    util_row.pack(fill=tk.X, padx=10, pady=(0, 6))
+    tk.Button(util_row, text="Inspect Outbound Bytes (Offline)...", command=_on_inspect).pack(side=tk.LEFT, padx=(0, 6))
+    btn_quote = tk.Button(util_row, text="Get Live Cloud Quote", command=_on_quote)
+    btn_quote.pack(side=tk.LEFT, padx=(0, 6))
+    tk.Button(util_row, text="Security & Privacy", command=lambda: webbrowser.open(f"{FOUNDRY_BASE_URL}/security")).pack(side=tk.LEFT)
+
+    btn_row = tk.Frame(root)
+    btn_row.pack(fill=tk.X, padx=10, pady=(0, 10))
+    btn_route = tk.Button(btn_row, text="Route This Board Now", command=_on_route)
+    btn_route.pack(side=tk.LEFT, padx=(0, 6))
+    tk.Button(btn_row, text="Open Calligraphy Portal", command=lambda: webbrowser.open(f"{FOUNDRY_BASE_URL}/?utm_source=kicad_pcm_plugin")).pack(side=tk.LEFT, padx=(0, 6))
+    tk.Button(btn_row, text="Import Routed .kicad_pcb / .zip...", command=_on_import).pack(side=tk.LEFT)
+    tk.Button(btn_row, text="Close", command=_on_close).pack(side=tk.RIGHT)
+
+    root.protocol("WM_DELETE_WINDOW", _on_close)
+    root.mainloop()
+    return True
+
 
 def _notify_user_message(title: str, message: str, is_warning: bool = False) -> None:
     """Display an informational or warning message via wx (when installed) or tkinter/stdout."""
@@ -1315,7 +1735,16 @@ def run_ipc_plugin(kicad_client=None, show_ui: bool = True, fetch_cloud_quote: b
             dlg.ShowModal()
             dlg.Destroy()
         else:
-            _notify_user_message("Calligraphy EDA - Offline Pre-Flight Audit", report)
+            launched_tk = _run_tkinter_dialog(
+                report,
+                board_path,
+                quote=quote,
+                ipc_board=board,
+                local_stats=local_stats,
+                offline_audit=offline_audit,
+            )
+            if not launched_tk:
+                _notify_user_message("Calligraphy EDA - Offline Pre-Flight Audit", report)
 
     return {
         "ok": True,
