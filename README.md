@@ -1,4 +1,4 @@
-# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.1)
+# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.2)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com/route)
 [![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com/route)
@@ -43,7 +43,11 @@ Browse all **25 verified Proof Wall boards (`14x 4L + 11x 2L`, `9` poured planes
 
 ---
 
-## What's New in `v1.4.1`
+## What's New in `v1.4.2`
+
+- **Automatic Companion `.kicad_pro` Rule Import for Standalone Boards:** When importing a routed delivery `.zip` for a standalone `.kicad_pcb` that has no sibling `.kicad_pro`, the plugin now safely extracts and re-hydrates `routed.kicad_pro` beside your board (`meta.filename` updated, scrubbed net/netclass assignments restored, 4 MiB size cap) so pressing `B` and running KiCad DRC immediately matches the synthesized fab rules instead of bare KiCad defaults. Existing local `.kicad_pro` files are never overwritten.
+
+## Previous Release (`v1.4.1`)
 
 - **Hardened Blind-Copper Scrubber (`v1.1.0`):** Strips footprint library IDs (`FP_0001`), `(property "Footprint")`, pad `pinfunction`/`pintype`, `embedded_files`, `group`, `table`, `dimension`, nested `fp_text_box`, and graphic text on `Dwgs.User`/`F.Cu`/`B.Cu`/`F.Mask`/`B.Mask` while preserving keepout zones and solver-compatible `GND`/`VCC_NNN`/`Default`/`RF_50R` bindings.
 - **Name-Resolved Safe Re-Hydration & Cloud Zone Preservation:** Resolves routed net IDs by name (`routed_id -> scrub_name -> orig_name -> orig_id`) to prevent silent net-shorting on net compaction, checks footprint layer + angle modulo 360, and preserves cloud-added `teardrops`/zones.

@@ -1,5 +1,5 @@
 """
-Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.4.1
+Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.4.2
 Dual-Path IPC API (kipy for KiCad 9/10/11) & Legacy SWIG Fallback (KiCad 8/9/10)
 Zero-Network Local Pre-Flight, MIT Blind-Copper IP Scrubber, Byte Inspector & 0-DRC Routing Bridge
 https://calligraphyeda.com
@@ -49,11 +49,12 @@ except ImportError:
     wx = None
 
 
-PLUGIN_VERSION = "1.4.1"
+PLUGIN_VERSION = "1.4.2"
 FOUNDRY_BASE_URL = os.environ.get("CALLIGRAPHY_FOUNDRY_URL", "https://calligraphyeda.com").rstrip("/")
 CONFIG_PATH = os.path.expanduser("~/.calligraphy_kicad_plugin.json")
 SCRUB_MAP_CACHE_DIR = os.path.expanduser("~/.cache/calligraphy/scrub_maps")
 MAX_PCB_BYTES = 32 * 1024 * 1024
+MAX_PRO_BYTES = 4 * 1024 * 1024
 MAX_ZIP_BYTES = 64 * 1024 * 1024
 
 
@@ -917,6 +918,74 @@ def _extract_board_net_and_fp_names(pcb_text: str) -> tuple[set[str], set[str]]:
     return net_names, fp_names
 
 
+def _read_pro_bytes_from_zip(source_path: str) -> tuple[bytes, str] | None:
+    """Read optional companion `.kicad_pro` bytes from a delivery `.zip` with a strict size cap."""
+    if not source_path.lower().endswith(".zip"):
+        return None
+    with zipfile.ZipFile(source_path, "r") as zf:
+        pro_members = [m for m in zf.namelist() if m.lower().endswith(".kicad_pro") and not m.startswith("__MACOSX")]
+        if not pro_members:
+            return None
+        member = pro_members[0]
+        info = zf.getinfo(member)
+        if info.file_size > MAX_PRO_BYTES:
+            raise ValueError(
+                f"Companion .kicad_pro inside ZIP exceeds {MAX_PRO_BYTES // (1024 * 1024)} MiB safety limit."
+            )
+        with zf.open(member) as src_f:
+            data = src_f.read(MAX_PRO_BYTES + 1)
+            if len(data) > MAX_PRO_BYTES:
+                raise ValueError(
+                    f"Companion .kicad_pro inside ZIP exceeds {MAX_PRO_BYTES // (1024 * 1024)} MiB safety limit."
+                )
+            return data, os.path.basename(member)
+
+
+def _rehydrate_pro_bytes(
+    pro_bytes: bytes,
+    pro_dst_filename: str,
+    scrub_map: dict | None = None,
+) -> bytes:
+    """Update `meta.filename` and reverse-map any scrubbed net/netclass names inside `.kicad_pro`."""
+    try:
+        data = json.loads(pro_bytes.decode("utf-8"))
+    except Exception:
+        return pro_bytes
+    if not isinstance(data, dict):
+        return pro_bytes
+
+    meta = data.get("meta")
+    if isinstance(meta, dict):
+        meta["filename"] = pro_dst_filename
+    else:
+        data["meta"] = {"filename": pro_dst_filename, "version": 1}
+
+    if scrub_map:
+        s2o_net = scrub_map.get("scrub_to_orig_net") or {}
+        o2s_nc = scrub_map.get("orig_to_scrub_netclass") or {}
+        s2o_nc = {v: k for k, v in o2s_nc.items() if v}
+        net_settings = data.get("net_settings")
+        if isinstance(net_settings, dict):
+            classes = net_settings.get("classes")
+            if isinstance(classes, list) and s2o_nc:
+                for cls_obj in classes:
+                    if isinstance(cls_obj, dict) and cls_obj.get("name") in s2o_nc:
+                        cls_obj["name"] = s2o_nc[cls_obj["name"]]
+            raw_assign = net_settings.get("netclass_assignments")
+            if isinstance(raw_assign, dict) and (s2o_net or s2o_nc):
+                restored_assign = {}
+                for net_k, cls_v in raw_assign.items():
+                    orig_net_k = s2o_net.get(str(net_k), str(net_k))
+                    if isinstance(cls_v, list):
+                        restored_cls = [s2o_nc.get(str(c), str(c)) for c in cls_v]
+                    else:
+                        restored_cls = s2o_nc.get(str(cls_v), str(cls_v))
+                    restored_assign[orig_net_k] = restored_cls
+                net_settings["netclass_assignments"] = restored_assign
+
+    return (json.dumps(data, indent=2) + "\n").encode("utf-8")
+
+
 def import_routed_file_safely(
     current_board_path: str,
     source_path: str,
@@ -926,7 +995,9 @@ def import_routed_file_safely(
     """Safely back up current_board_path, re-hydrate scrubbed copper if applicable, and reload.
 
     Fails closed when a local `scrub_map` exists and the incoming board neither matches
-    the scrubbed tokens nor matches the original board's real net names.
+    the scrubbed tokens nor matches the original board's real net names. When no sibling
+    `.kicad_pro` exists beside `current_board_path` and the delivery `.zip` includes one,
+    copies and re-hydrates the companion rules (never overwriting an existing `.kicad_pro`).
     """
     if not os.path.isfile(source_path):
         return False, f"Selected file does not exist: {source_path}"
@@ -935,6 +1006,16 @@ def import_routed_file_safely(
         routed_bytes, imported_name = _read_pcb_bytes_from_source(source_path)
     except Exception as exc:
         return False, str(exc)
+
+    pro_dst = os.path.splitext(current_board_path)[0] + ".kicad_pro"
+    pending_pro_bytes: bytes | None = None
+    if source_path.lower().endswith(".zip") and not os.path.exists(pro_dst):
+        try:
+            pro_pair = _read_pro_bytes_from_zip(source_path)
+            if pro_pair is not None:
+                pending_pro_bytes = pro_pair[0]
+        except Exception as exc:
+            return False, str(exc)
 
     ts = time.strftime("%Y%m%d_%H%M%S")
     backup_path = f"{current_board_path}.backup_{ts}"
@@ -947,10 +1028,12 @@ def import_routed_file_safely(
             resolved_map_path = default_map
 
     rehydrated_note = ""
+    loaded_smap: dict | None = None
     if resolved_map_path and os.path.isfile(resolved_map_path):
         try:
             with open(resolved_map_path, "r", encoding="utf-8") as mf:
                 smap = json.load(mf)
+            loaded_smap = smap
             routed_text = routed_bytes.decode("utf-8", errors="replace")
             with open(current_board_path, "r", encoding="utf-8", errors="replace") as of:
                 orig_text = of.read()
@@ -988,9 +1071,19 @@ def import_routed_file_safely(
     else:
         _write_bytes_atomic(current_board_path, routed_bytes)
 
+    pro_note = ""
+    if pending_pro_bytes is not None and not os.path.exists(pro_dst):
+        final_pro = _rehydrate_pro_bytes(
+            pending_pro_bytes,
+            os.path.basename(pro_dst),
+            scrub_map=loaded_smap,
+        )
+        _write_bytes_atomic(pro_dst, final_pro)
+        pro_note = f" Saved companion design rules to {os.path.basename(pro_dst)}."
+
     reloaded = trigger_ipc_board_reload(ipc_board)
     reload_hint = "Board reloaded in KiCad via IPC." if reloaded else "Use File -> Revert in KiCad to reload."
-    return True, f"Imported {imported_name} (backup saved to {os.path.basename(backup_path)}).{rehydrated_note} {reload_hint}"
+    return True, f"Imported {imported_name} (backup saved to {os.path.basename(backup_path)}).{rehydrated_note}{pro_note} {reload_hint}"
 
 
 if wx is not None:

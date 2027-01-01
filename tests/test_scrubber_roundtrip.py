@@ -521,6 +521,77 @@ class TestScrubberRoundtrip(unittest.TestCase):
                 self.assertFalse(ok2)
                 self.assertIn("safety limit", msg2)
 
+    def test_v142_companion_pro_import_and_preserve_existing(self):
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            # Case 1: Standalone .kicad_pcb (no sibling .kicad_pro) imports + re-hydrates routed.kicad_pro
+            d1 = tdir / "standalone"
+            d1.mkdir()
+            pcb1 = d1 / "my_board.kicad_pcb"
+            pcb1.write_text(
+                '(kicad_pcb (version 20240108) (net 0 "") (net 1 "GND") (net 2 "SPI_MOSI_SECRET")\n'
+                '  (footprint "Pkg:QFN" (layer "F.Cu") (at 10 10 0)\n'
+                '    (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS"))\n'
+                '    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "SPI_MOSI_SECRET"))))\n',
+                encoding="utf-8",
+            )
+            scrub_res = scrubber.scrub_kicad_project(str(pcb1))
+            smap = scrub_res["scrub_map"]
+            scrub_sig = smap["orig_to_scrub_net"]["SPI_MOSI_SECRET"]
+            smap_path = plugin._write_private_json_atomic(plugin.scrub_map_path_for_board(str(pcb1)), smap)
+
+            routed_scrub_txt = (
+                scrub_res["scrubbed_pcb_text"][:-2]
+                + '\n  (segment (start 10 10) (end 12 10) (width 0.15) (layer "F.Cu") (net 2))\n)\n'
+            )
+            pro_payload = {
+                "meta": {"filename": "routed.kicad_pro", "version": 3},
+                "board": {"design_settings": {"rules": {"min_clearance": 0.127, "min_via_diameter": 0.45}}},
+                "net_settings": {
+                    "classes": [{"name": "Default", "clearance": 0.127}],
+                    "netclass_assignments": {scrub_sig: ["Default"]},
+                },
+            }
+            dl_zip = tdir / "delivery.zip"
+            with zipfile.ZipFile(dl_zip, "w") as zf:
+                zf.writestr("routed.kicad_pcb", routed_scrub_txt.encode("utf-8"))
+                zf.writestr("routed.kicad_pro", json.dumps(pro_payload).encode("utf-8"))
+
+            ok1, msg1 = plugin.import_routed_file_safely(str(pcb1), str(dl_zip), scrub_map_path=smap_path)
+            self.assertTrue(ok1, msg1)
+            self.assertIn("Saved companion design rules to my_board.kicad_pro", msg1)
+            pro1_path = d1 / "my_board.kicad_pro"
+            self.assertTrue(pro1_path.is_file())
+            pro1_obj = json.loads(pro1_path.read_text(encoding="utf-8"))
+            self.assertEqual(pro1_obj["meta"]["filename"], "my_board.kicad_pro")
+            self.assertEqual(pro1_obj["board"]["design_settings"]["rules"]["min_via_diameter"], 0.45)
+            self.assertIn("SPI_MOSI_SECRET", pro1_obj["net_settings"]["netclass_assignments"])
+            self.assertNotIn(scrub_sig, pro1_obj["net_settings"]["netclass_assignments"])
+
+            # Case 2: Existing sibling .kicad_pro MUST NEVER be overwritten
+            d2 = tdir / "has_pro"
+            d2.mkdir()
+            pcb2 = d2 / "existing.kicad_pcb"
+            pcb2.write_bytes(pcb1.read_bytes())
+            pro2 = d2 / "existing.kicad_pro"
+            orig_pro2 = b'{"meta": {"filename": "existing.kicad_pro", "version": 3}, "custom": "KEEP_ME"}\n'
+            pro2.write_bytes(orig_pro2)
+            ok2, msg2 = plugin.import_routed_file_safely(str(pcb2), str(dl_zip), scrub_map_path=smap_path)
+            self.assertTrue(ok2, msg2)
+            self.assertNotIn("Saved companion design rules", msg2)
+            self.assertEqual(pro2.read_bytes(), orig_pro2)
+
+            # Case 3: Oversized companion .kicad_pro (> MAX_PRO_BYTES) fails closed cleanly
+            d3 = tdir / "oversized_pro"
+            d3.mkdir()
+            pcb3 = d3 / "bigpro.kicad_pcb"
+            pcb3.write_bytes(pcb1.read_bytes())
+            with mock.patch.object(plugin, "MAX_PRO_BYTES", 32):
+                ok3, msg3 = plugin.import_routed_file_safely(str(pcb3), str(dl_zip), scrub_map_path=smap_path)
+                self.assertFalse(ok3)
+                self.assertIn("safety limit", msg3)
+                self.assertFalse((d3 / "bigpro.kicad_pro").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

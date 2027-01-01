@@ -326,9 +326,9 @@ class TestPluginIpcKipyDualPath(unittest.TestCase):
         self.assertIn("kicad-python", req_txt)
 
         meta = json.loads((REPO_ROOT / "metadata.json").read_text(encoding="utf-8"))
-        self.assertEqual(meta["versions"][0]["version"], "1.4.1")
+        self.assertEqual(meta["versions"][0]["version"], "1.4.2")
         self.assertEqual(meta["versions"][0]["runtime"], "ipc")
-        self.assertEqual(meta["versions"][1]["version"], "1.4.1")
+        self.assertEqual(meta["versions"][1]["version"], "1.4.2")
         self.assertEqual(meta["versions"][1]["runtime"], "swig")
 
 
