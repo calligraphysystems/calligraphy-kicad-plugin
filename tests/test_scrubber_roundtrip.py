@@ -676,6 +676,143 @@ class TestScrubberRoundtrip(unittest.TestCase):
             self.assertIn(orig_uuids[5], reh["rehydrated_pcb_text"])
             self.assertIn("5F1234AB", reh["rehydrated_pcb_text"])
 
+    def test_v144_kicad10_name_only_nets_and_cross_version_rehydration(self):
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            pcb = tdir / "k10_board.kicad_pcb"
+            pro = tdir / "k10_board.kicad_pro"
+            dru = tdir / "k10_board.kicad_dru"
+            orig_k10 = (
+                '(kicad_pcb (version 20260206) (generator "pcbnew") (generator_version "10.0")\n'
+                '  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))\n'
+                '  (net "GND")\n'
+                '  (net "+3V3_CORE")\n'
+                '  (net "SECRET_SPI_CLK")\n'
+                '  (net "USB_D+")\n'
+                '  (net "USB_D-")\n'
+                '  (footprint "VendorLib:SecretMCU" (layer "F.Cu") (at 10 10 0)\n'
+                '    (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS"))\n'
+                '    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net "GND"))\n'
+                '    (pad "2" smd rect (at 1 0) (size 0.5 0.5) (layers "F.Cu") (net "+3V3_CORE"))\n'
+                '    (pad "3" smd rect (at 2 0) (size 0.5 0.5) (layers "F.Cu") (net "SECRET_SPI_CLK"))\n'
+                '    (pad "4" smd rect (at 3 0) (size 0.5 0.5) (layers "F.Cu") (net "USB_D+"))\n'
+                '    (pad "5" smd rect (at 4 0) (size 0.5 0.5) (layers "F.Cu") (net "USB_D-"))\n'
+                '  )\n'
+                '  (gr_rect (start 0 0) (end 20 20) (layer "Edge.Cuts"))\n'
+                '  (zone (net "GND") (layer "B.Cu") (polygon (pts (xy 1 1) (xy 19 1) (xy 19 19) (xy 1 19))))\n'
+                '  (generated (type tuning_pattern) (name "Tuning Pattern") (last_netname "SECRET_SPI_CLK"))\n'
+                '  (segment (start 12 10) (end 13 10) (width 0.2) (layer "F.Cu") (net "SECRET_SPI_CLK"))\n'
+                ')\n'
+            )
+            pcb.write_text(orig_k10, encoding="utf-8")
+            pro.write_text(json.dumps({
+                "meta": {"filename": "k10_board.kicad_pro", "version": 3},
+                "net_settings": {"classes": [{"name": "Default", "clearance": 0.15}],
+                                 "netclass_assignments": {"SECRET_SPI_CLK": ["Default"]}},
+            }), encoding="utf-8")
+            dru.write_text('(version 1)\n(rule "R" (constraint clearance (min 0.2mm)) (condition "A.inNet(\'SECRET_SPI_CLK\')"))\n', encoding="utf-8")
+
+            # Offline preflight MUST count all 5 nets on KiCad 10
+            pf = scrubber.run_offline_preflight_audit(str(pcb))
+            self.assertEqual(pf["net_count"], 5)
+
+            res = scrubber.scrub_kicad_project(str(pcb))
+            smap = res["scrub_map"]
+            self.assertTrue(smap["orig_uses_string_nets"])
+            self.assertEqual(res["stats"]["nets_anonymized"], 5)
+            combined = "\n".join([res["scrubbed_pcb_text"], res["scrubbed_pro_text"] or "", res["scrubbed_dru_text"] or ""])
+            for leak in ("+3V3_CORE", "SECRET_SPI_CLK", "USB_D+", "USB_D-", "VendorLib", "SecretMCU", "last_netname", "tuning_pattern"):
+                self.assertNotIn(leak, combined, f"KiCad 10 IP leak: {leak}")
+            self.assertEqual(smap["orig_to_scrub_net"]["USB_D+"], "DIFF_001_P")
+            self.assertEqual(smap["orig_to_scrub_net"]["USB_D-"], "DIFF_001_N")
+            self.assertEqual(smap["orig_to_scrub_net"]["GND"], "GND")
+
+            # Simulate cloud return converted to KiCad 8/9 integer net IDs -> MUST rehydrate as KiCad 10 (net "REAL_NAME")
+            scrub_spi = smap["orig_to_scrub_net"]["SECRET_SPI_CLK"]
+            scrub_3v3 = smap["orig_to_scrub_net"]["+3V3_CORE"]
+            cloud_ret = (
+                '(kicad_pcb (version 20240108) (generator "pcbnew")\n'
+                '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))\n'
+                '  (net 0 "") (net 1 "GND") (net 2 "' + scrub_3v3 + '") (net 3 "' + scrub_spi + '")\n'
+                '  (footprint "FP_0001" (layer "F.Cu") (at 10 10 0)\n'
+                '    (property "Reference" "C_0001" (at 0 0 0) (layer "F.SilkS"))\n'
+                '    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "GND")))\n'
+                '  (segment (start 12 10) (end 15 10) (width 0.2) (layer "F.Cu") (net 3))\n'
+                '  (via (at 15 10) (size 0.5) (drill 0.25) (layers "F.Cu" "B.Cu") (net 2))\n'
+                ')\n'
+            )
+            reh = scrubber.rehydrate_routed_pcb(orig_k10, cloud_ret, smap)
+            self.assertTrue(reh["netlist_parity_ok"])
+            self.assertEqual(reh["max_footprint_drift_mm"], 0.0)
+            reh_root = scrubber.parse_sexpr(reh["rehydrated_pcb_text"])[0]
+            segs = scrubber._find_children(reh_root, "segment")
+            vias = scrubber._find_children(reh_root, "via")
+            self.assertEqual(len(segs), 1)
+            self.assertEqual(len(vias), 1)
+            self.assertEqual(scrubber._find_first(segs[0], "net"), ["net", "SECRET_SPI_CLK"])
+            self.assertIsInstance(scrubber._find_first(segs[0], "net")[1], scrubber._QuotedStr)
+            self.assertEqual(scrubber._find_first(vias[0], "net"), ["net", "+3V3_CORE"])
+            # Original (generated ...) tuning block must be preserved on local rehydration
+            self.assertIn('(last_netname "SECRET_SPI_CLK")', reh["rehydrated_pcb_text"])
+            # Cloud-added zone in KiCad 10 mode must NOT carry legacy (net_name ...)
+            cloud_ret_z = cloud_ret[:-2] + '\n  (zone (net 2) (net_name "' + scrub_3v3 + '") (layer "F.Cu") (polygon (pts (xy 2 2) (xy 5 2) (xy 5 5) (xy 2 5))))\n)\n'
+            reh_z = scrubber.rehydrate_routed_pcb(orig_k10, cloud_ret_z, smap)
+            reh_z_root = scrubber.parse_sexpr(reh_z["rehydrated_pcb_text"])[0]
+            added_z = [z for z in scrubber._find_children(reh_z_root, "zone") if scrubber._node_layer_name(z) == "F.Cu"]
+            self.assertEqual(len(added_z), 1)
+            self.assertEqual(scrubber._find_first(added_z[0], "net"), ["net", "+3V3_CORE"])
+            self.assertIsNone(scrubber._find_first(added_z[0], "net_name"))
+
+            # Also test KiCad 10 board with ZERO top-level (net ...) declarations (nets only on pads)
+            no_top = orig_k10.replace('  (net "GND")\n', "").replace('  (net "+3V3_CORE")\n', "").replace(
+                '  (net "SECRET_SPI_CLK")\n', ""
+            ).replace('  (net "USB_D+")\n', "").replace('  (net "USB_D-")\n', "")
+            pcb.write_text(no_top, encoding="utf-8")
+            pf2 = scrubber.run_offline_preflight_audit(str(pcb))
+            self.assertEqual(pf2["net_count"], 5)
+            res2 = scrubber.scrub_kicad_project(str(pcb))
+            self.assertNotIn("SECRET_SPI_CLK", res2["scrubbed_pcb_text"])
+
+    @unittest.skipUnless(Path("/usr/share/kicad/demos/pic_programmer/pic_programmer.kicad_pcb").is_file(), "pic_programmer demo missing")
+    def test_v144_kicad10_pic_programmer_demo_all_nets_renamed(self):
+        import re
+        src = Path("/usr/share/kicad/demos/pic_programmer/pic_programmer.kicad_pcb").read_text(encoding="utf-8")
+        # Convert to authentic KiCad 10 name-only syntax: drop top-level (net <id> "<name>") and strip numeric IDs on items
+        k10 = re.sub(r"\(version\s+\d+\)", "(version 20260206)", src, count=1)
+        k10 = re.sub(r'^\t\(net\s+\d+\s+"[^"]*"\)\s*\n', "", k10, flags=re.MULTILINE)
+        k10 = re.sub(r'\(net\s+\d+\s+"([^"]*)"\)', r'(net "\1")', k10)
+        k10 = re.sub(r'\(zone\s+\(net\s+\d+\)\s+\(net_name\s+"([^"]*)"\)', r'(zone (net "\1")', k10)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "pic_programmer_k10.kicad_pcb"
+            p.write_text(k10, encoding="utf-8")
+            orig_root = scrubber.parse_sexpr(k10)[0]
+            _, orig_nets, _, uses_str = scrubber._extract_all_board_nets(orig_root)
+            self.assertTrue(uses_str)
+            self.assertGreaterEqual(len(orig_nets), 100)
+
+            res = scrubber.scrub_kicad_project(str(p))
+            self.assertEqual(res["stats"]["nets_anonymized"], len(orig_nets))
+            s_root = scrubber.parse_sexpr(res["scrubbed_pcb_text"])[0]
+            _, scrubbed_nets, _, _ = scrubber._extract_all_board_nets(s_root)
+            non_gnd_leaks = {n for n in orig_nets if n != "GND"} & scrubbed_nets
+            self.assertEqual(non_gnd_leaks, set(), f"Unrenamed KiCad 10 pic_programmer nets: {non_gnd_leaks}")
+
+    def test_v144_fail_closed_blocks_unrenamed_nets(self):
+        with tempfile.TemporaryDirectory() as td:
+            pcb = Path(td) / "block_me.kicad_pcb"
+            pcb.write_text(
+                '(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal))\n'
+                '  (net "GND") (net "TOP_SECRET_NET")\n'
+                '  (footprint "V:IC" (layer "F.Cu") (at 5 5 0)\n'
+                '    (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS"))\n'
+                '    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net "TOP_SECRET_NET"))))\n',
+                encoding="utf-8",
+            )
+            fake_map = ({"GND": "GND", "TOP_SECRET_NET": "TOP_SECRET_NET"}, {"GND": "GND", "TOP_SECRET_NET": "TOP_SECRET_NET"}, {}, 0)
+            with mock.patch.object(scrubber, "_build_net_pseudonym_map", return_value=fake_map):
+                with self.assertRaisesRegex(ValueError, "Blind-Copper safety block"):
+                    plugin._prepare_upload_payload(str(pcb), blind_copper_mode=True)
+
 
 if __name__ == "__main__":
     unittest.main()

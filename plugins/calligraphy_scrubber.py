@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 
-SCRUBBER_VERSION = "1.2.0"
+SCRUBBER_VERSION = "1.3.0"
 
 _STRIP_TEXT_LAYERS = frozenset({
     "F.SilkS",
@@ -95,6 +95,7 @@ _FP_GRAPHIC_TAGS = frozenset({
 
 _STRIP_TOP_LEVEL_TAGS = frozenset({
     "embedded_files",
+    "generated",
     "group",
     "table",
     "dimension",
@@ -365,11 +366,115 @@ def _angle_diff_deg(a: float, b: float) -> float:
     return abs(((a - b + 180.0) % 360.0) - 180.0)
 
 
+def _parse_net_node(net_node: list[Any]) -> tuple[int | None, str]:
+    """Parse both KiCad 8/9 `(net <id> "<name>")` / `(net <id>)` and KiCad 10 `(net "<name>")`.
+
+    Returns `(net_id_or_None, net_name)`. Quoted single-argument literals are always
+    treated as KiCad 10 string net names (even when the name looks numeric, e.g. `"0"`).
+    """
+    if not net_node or len(net_node) < 2:
+        return None, ""
+    if len(net_node) >= 3:
+        try:
+            return int(str(net_node[1])), str(net_node[2])
+        except ValueError:
+            return None, str(net_node[2])
+    arg = net_node[1]
+    if isinstance(arg, _QuotedStr):
+        return None, str(arg)
+    try:
+        return int(str(arg)), ""
+    except ValueError:
+        return None, str(arg)
+
+
+def _extract_all_board_nets(root: list[Any]) -> tuple[dict[int, str], set[str], set[str], bool]:
+    """Extract all board nets across KiCad 8/9 (integer IDs) and KiCad 10 (name-only strings).
+
+    Returns `(nets_by_id, all_nonempty_net_names, gnd_zone_names, uses_string_nets)`.
+    """
+    nets_by_id: dict[int, str] = {}
+    all_names: set[str] = set()
+    gnd_zone_names: set[str] = set()
+    uses_string_nets = False
+
+    def _record_net_node(node: list[Any] | None, is_zone: bool = False) -> str:
+        nonlocal uses_string_nets
+        if not node or len(node) < 2:
+            return ""
+        nid, nm = _parse_net_node(node)
+        if nid is not None:
+            if nm and nid > 0:
+                all_names.add(nm)
+            if is_zone and nm and _GND_EXACT_OR_RE.match(nm.lstrip("/")):
+                gnd_zone_names.add(nm)
+            return nm
+        if nm:
+            uses_string_nets = True
+            all_names.add(nm)
+            if is_zone and _GND_EXACT_OR_RE.match(nm.lstrip("/")):
+                gnd_zone_names.add(nm)
+        return nm
+
+    for child in root[1:]:
+        if not isinstance(child, list) or not child:
+            continue
+        tag = str(child[0])
+        if tag == "net":
+            nid, nm = _parse_net_node(child)
+            if nid is not None:
+                nets_by_id[nid] = nm
+                if nid > 0 and nm:
+                    all_names.add(nm)
+            elif nm:
+                uses_string_nets = True
+                all_names.add(nm)
+        elif tag in ("segment", "via", "arc"):
+            _record_net_node(_find_first(child, "net"))
+        elif tag == "zone":
+            zn_nm = _record_net_node(_find_first(child, "net"), is_zone=True)
+            zn_name_node = _find_first(child, "net_name")
+            if zn_name_node and len(zn_name_node) >= 2:
+                nn = str(zn_name_node[1])
+                if nn:
+                    all_names.add(nn)
+                    if _GND_EXACT_OR_RE.match(nn.lstrip("/")):
+                        gnd_zone_names.add(nn)
+            elif zn_nm and _GND_EXACT_OR_RE.match(zn_nm.lstrip("/")):
+                gnd_zone_names.add(zn_nm)
+        elif tag == "net_class":
+            for sub in child[1:]:
+                if isinstance(sub, list) and sub and str(sub[0]) == "add_net" and len(sub) >= 2:
+                    nn = str(sub[1])
+                    if nn:
+                        all_names.add(nn)
+        elif tag == "footprint":
+            for sub in child[1:]:
+                if not isinstance(sub, list) or not sub:
+                    continue
+                st = str(sub[0])
+                if st == "pad":
+                    _record_net_node(_find_first(sub, "net"))
+                elif st == "zone":
+                    _record_net_node(_find_first(sub, "net"), is_zone=True)
+                    zn_name_node = _find_first(sub, "net_name")
+                    if zn_name_node and len(zn_name_node) >= 2:
+                        nn = str(zn_name_node[1])
+                        if nn:
+                            all_names.add(nn)
+                            if _GND_EXACT_OR_RE.match(nn.lstrip("/")):
+                                gnd_zone_names.add(nn)
+
+    return nets_by_id, all_names, gnd_zone_names, uses_string_nets
+
+
 def _build_net_pseudonym_map(
     orig_nets_by_id: dict[int, str],
-    gnd_zone_net_ids: set[int],
+    gnd_zone_net_ids: set[int] | set[str],
+    all_net_names: set[str] | None = None,
+    gnd_zone_names: set[str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str], dict[str, str], int]:
-    """Deterministically map non-zero net names to solver-compatible opaque tokens.
+    """Deterministically map non-zero/non-empty net names to solver-compatible opaque tokens.
 
     Preserves:
     - Primary ground net as literal `GND` (secondary: `AGND`, `DGND`, `PGND`, `GND_2`, ...)
@@ -377,7 +482,10 @@ def _build_net_pseudonym_map(
     - Differential pairs as `DIFF_001_P` / `DIFF_001_N`
     - General signal nets as `N_0001`, `N_0002`, ...
     """
-    unique_names = sorted({n for nid, n in orig_nets_by_id.items() if nid > 0 and n})
+    names_pool = {n for nid, n in orig_nets_by_id.items() if nid > 0 and n}
+    if all_net_names:
+        names_pool.update(n for n in all_net_names if n)
+    unique_names = sorted(names_pool)
     name_set = set(unique_names)
     orig_to_scrub: dict[str, str] = {}
     diff_pairs = 0
@@ -406,8 +514,14 @@ def _build_net_pseudonym_map(
 
     # Pass 2: Ground nets (exact "GND" gets literal "GND" first)
     gnd_name_set = {
-        orig_nets_by_id[nid] for nid in gnd_zone_net_ids if nid in orig_nets_by_id and orig_nets_by_id[nid]
+        orig_nets_by_id[nid] for nid in gnd_zone_net_ids
+        if isinstance(nid, int) and nid in orig_nets_by_id and orig_nets_by_id[nid]
     }
+    for entry in gnd_zone_net_ids:
+        if isinstance(entry, str) and entry:
+            gnd_name_set.add(entry)
+    if gnd_zone_names:
+        gnd_name_set.update(n for n in gnd_zone_names if n)
     gnd_candidates = [
         nm for nm in unique_names
         if nm not in orig_to_scrub and (nm in gnd_name_set or _GND_EXACT_OR_RE.match(nm.lstrip("/")))
@@ -857,29 +971,11 @@ def scrub_kicad_project(
         raise ValueError("Input file does not contain a valid (kicad_pcb ...) root S-expression.")
     root = top_nodes[0]
 
-    # Collect original nets and GND-bound zone nets
-    orig_nets_by_id: dict[int, str] = {}
-    for net_node in _find_children(root, "net"):
-        if len(net_node) >= 3:
-            try:
-                nid = int(str(net_node[1]))
-                orig_nets_by_id[nid] = str(net_node[2])
-            except ValueError:
-                pass
-
-    gnd_zone_net_ids: set[int] = set()
-    for z in _find_children(root, "zone"):
-        zn = _find_first(z, "net")
-        zn_name = _find_first(z, "net_name")
-        if zn and len(zn) >= 2 and zn_name and len(zn_name) >= 2:
-            if _GND_EXACT_OR_RE.match(str(zn_name[1]).lstrip("/")):
-                try:
-                    gnd_zone_net_ids.add(int(str(zn[1])))
-                except ValueError:
-                    pass
+    # Collect original nets across BOTH KiCad 8/9 (integer IDs) and KiCad 10 (name-only strings)
+    orig_nets_by_id, all_orig_nets, gnd_zone_names, uses_string_nets = _extract_all_board_nets(root)
 
     orig_to_scrub_net, scrub_to_orig_net, net_id_to_orig, diff_pairs = _build_net_pseudonym_map(
-        orig_nets_by_id, gnd_zone_net_ids
+        orig_nets_by_id, set(), all_net_names=all_orig_nets, gnd_zone_names=gnd_zone_names
     )
 
     stats: dict[str, int] = {
@@ -950,13 +1046,24 @@ def scrub_kicad_project(
             new_root.append(child)
             continue
 
-        if tag == "net" and len(child) >= 3:
-            try:
-                nid = int(str(child[1]))
-            except ValueError:
-                nid = 0
-            if nid > 0:
-                child[2] = _QuotedStr(_remap_net_name(str(child[2])))
+        if tag == "net":
+            nid, nm = _parse_net_node(child)
+            if nid is not None:
+                if nid > 0 and len(child) >= 3:
+                    child[2] = _QuotedStr(_remap_net_name(nm))
+            elif nm and len(child) >= 2:
+                child[1] = _QuotedStr(_remap_net_name(nm))
+            new_root.append(child)
+            continue
+
+        if tag in ("segment", "via", "arc"):
+            n_node = _find_first(child, "net")
+            if n_node is not None:
+                nid, nm = _parse_net_node(n_node)
+                if nid is None and nm and len(n_node) >= 2:
+                    n_node[1] = _QuotedStr(_remap_net_name(nm))
+                elif nid is not None and nid > 0 and len(n_node) >= 3:
+                    n_node[2] = _QuotedStr(_remap_net_name(nm))
             new_root.append(child)
             continue
 
@@ -979,8 +1086,15 @@ def scrub_kicad_project(
             continue
 
         if tag == "zone":
+            zn_node = _find_first(child, "net")
+            if zn_node is not None:
+                nid, nm = _parse_net_node(zn_node)
+                if nid is None and nm and len(zn_node) >= 2:
+                    zn_node[1] = _QuotedStr(_remap_net_name(nm))
+                elif nid is not None and nid > 0 and len(zn_node) >= 3:
+                    zn_node[2] = _QuotedStr(_remap_net_name(nm))
             zn = _find_first(child, "net_name")
-            if zn and len(zn) >= 2:
+            if zn and len(zn) >= 2 and str(zn[1]):
                 zn[1] = _QuotedStr(_remap_net_name(str(zn[1])))
             z_name = _find_first(child, "name")
             if z_name and len(z_name) >= 2:
@@ -1033,8 +1147,15 @@ def scrub_kicad_project(
                     continue
                 if st == "zone":
                     # Preserve footprint-embedded keepouts/copper zones, scrub identifying names
+                    zn_node = _find_first(sub, "net")
+                    if zn_node is not None:
+                        nid, nm = _parse_net_node(zn_node)
+                        if nid is None and nm and len(zn_node) >= 2:
+                            zn_node[1] = _QuotedStr(_remap_net_name(nm))
+                        elif nid is not None and nid > 0 and len(zn_node) >= 3:
+                            zn_node[2] = _QuotedStr(_remap_net_name(nm))
                     zn = _find_first(sub, "net_name")
-                    if zn and len(zn) >= 2:
+                    if zn and len(zn) >= 2 and str(zn[1]):
                         zn[1] = _QuotedStr(_remap_net_name(str(zn[1])))
                     z_name = _find_first(sub, "name")
                     if z_name and len(z_name) >= 2:
@@ -1085,13 +1206,13 @@ def scrub_kicad_project(
                             if ptag in _STRIP_PAD_TAGS:
                                 stats["footprint_metadata_stripped"] += 1
                                 continue
-                            if ptag == "net" and len(psub) >= 3:
-                                try:
-                                    pnid = int(str(psub[1]))
-                                except ValueError:
-                                    pnid = 0
-                                if pnid > 0:
-                                    psub[2] = _QuotedStr(_remap_net_name(str(psub[2])))
+                            if ptag == "net":
+                                pnid, pnm = _parse_net_node(psub)
+                                if pnid is not None:
+                                    if pnid > 0 and len(psub) >= 3:
+                                        psub[2] = _QuotedStr(_remap_net_name(pnm))
+                                elif pnm and len(psub) >= 2:
+                                    psub[1] = _QuotedStr(_remap_net_name(pnm))
                         new_pad.append(psub)
                     new_fp.append(new_pad)
                     continue
@@ -1104,6 +1225,18 @@ def scrub_kicad_project(
     uuid_counter = [0]
     _replace_uuids_recursive(new_root, uuid_counter)
     stats["uuids_replaced"] = uuid_counter[0]
+
+    # Fail-closed post-scrub net verification: NEVER let unrenamed original nets slip through
+    _, scrubbed_net_names, _, _ = _extract_all_board_nets(new_root)
+    allowed_gnd = frozenset({"GND", "AGND", "DGND", "PGND"})
+    orig_non_gnd = {n for n in all_orig_nets if n not in allowed_gnd}
+    renamed_count = sum(1 for o, s in orig_to_scrub_net.items() if o != s)
+    leaked_orig_nets = sorted(orig_non_gnd & scrubbed_net_names)
+    if leaked_orig_nets or (orig_non_gnd and renamed_count == 0):
+        raise ValueError(
+            f"Blind-Copper safety block: {len(leaked_orig_nets)} original net name(s) "
+            f"were not anonymized; upload blocked."
+        )
 
     scrubbed_pcb_text = dump_sexpr(new_root, 0) + "\n"
     scrubbed_pcb_sha = _sha256_text(scrubbed_pcb_text)
@@ -1150,6 +1283,7 @@ def scrub_kicad_project(
         "orig_to_scrub_fp": orig_to_scrub_fp,
         "scrub_to_orig_fp": scrub_to_orig_fp,
         "orig_to_scrub_netclass": orig_to_scrub_nc,
+        "orig_uses_string_nets": uses_string_nets,
         "stats": stats,
         "warnings": warnings,
     }
@@ -1286,68 +1420,48 @@ def rehydrate_routed_pcb(
                 f"vs {rfp}@{rlyr}({rx},{ry},{rang})."
             )
 
-    # 2. Build authoritative name-based net ID remapping (routed_id -> orig_id)
-    orig_id_to_name: dict[int, str] = {}
-    orig_name_to_id: dict[str, int] = {}
-    for net_node in _find_children(orig_root, "net"):
-        if len(net_node) >= 3:
-            try:
-                nid = int(str(net_node[1]))
-            except ValueError:
-                continue
-            onm = str(net_node[2])
-            orig_id_to_name[nid] = onm
-            orig_name_to_id[onm] = nid
-        elif len(net_node) >= 2:
-            try:
-                nid = int(str(net_node[1]))
-                orig_id_to_name[nid] = ""
-            except ValueError:
-                pass
+    # 2. Build authoritative name-based net resolution supporting BOTH KiCad 8/9 and KiCad 10
+    orig_nets_by_id, orig_all_nets, _, orig_uses_string_nets = _extract_all_board_nets(orig_root)
+    orig_id_to_name: dict[int, str] = dict(orig_nets_by_id)
+    orig_name_to_id: dict[str, int] = {nm: nid for nid, nm in orig_nets_by_id.items() if nm}
 
-    routed_id_to_name: dict[int, str] = {}
-    for net_node in _find_children(routed_root, "net"):
-        if len(net_node) >= 3:
-            try:
-                rid = int(str(net_node[1]))
-                routed_id_to_name[rid] = str(net_node[2])
-            except ValueError:
-                pass
-        elif len(net_node) >= 2:
-            try:
-                rid = int(str(net_node[1]))
-                routed_id_to_name[rid] = ""
-            except ValueError:
-                pass
+    routed_nets_by_id, _, _, _ = _extract_all_board_nets(routed_root)
+    routed_id_to_name: dict[int, str] = dict(routed_nets_by_id)
 
-    routed_id_to_orig_id: dict[int, int] = {0: 0}
-    for rid, rname in routed_id_to_name.items():
+    def _resolve_routed_net_to_orig(n_node: list[Any], tag: str) -> tuple[int | None, str]:
+        rid, rname = _parse_net_node(n_node)
         if rid == 0:
-            continue
+            return 0, ""
+        if rid is not None:
+            rname = routed_id_to_name.get(rid, rname)
         if rname in scrub_to_orig_net:
             orig_name = scrub_to_orig_net[rname]
-            if orig_name not in orig_name_to_id:
-                raise ValueError(
-                    f"Net '{orig_name}' (from routed net {rid} '{rname}') is missing in original board."
-                )
-            routed_id_to_orig_id[rid] = orig_name_to_id[orig_name]
-        elif rname in orig_name_to_id:
-            routed_id_to_orig_id[rid] = orig_name_to_id[rname]
+        elif rname in orig_all_nets:
+            orig_name = rname
         else:
             raise ValueError(
-                f"Routed net {rid} ('{rname}') could not be resolved safely in scrub_map or original board."
+                f"Routed {tag} net ({rid!r}, '{rname}') could not be resolved safely in scrub_map or original board."
             )
+        if orig_name not in orig_all_nets and orig_name not in orig_name_to_id:
+            raise ValueError(
+                f"Net '{orig_name}' (from routed {tag} net {rid!r} '{rname}') is missing in original board."
+            )
+        return orig_name_to_id.get(orig_name), orig_name
+
+    def _apply_orig_net_node(node: list[Any], n_node: list[Any], oid_val: int | None, orig_name: str) -> None:
+        if oid_val is None or (orig_uses_string_nets and not orig_name_to_id):
+            n_node[:] = ["net", _QuotedStr(orig_name)]
+        elif len(n_node) >= 3:
+            n_node[1] = str(oid_val)
+            n_node[2] = _QuotedStr(orig_name)
+        else:
+            n_node[:] = ["net", str(oid_val)]
 
     def _remap_copper_node_net(node: list[Any], tag: str) -> None:
         n_node = _find_first(node, "net")
         if n_node and len(n_node) >= 2:
-            rid_val = int(str(n_node[1]))
-            if rid_val not in routed_id_to_orig_id:
-                raise ValueError(f"Routed {tag} references unknown net ID {rid_val}.")
-            oid_val = routed_id_to_orig_id[rid_val]
-            n_node[1] = str(oid_val)
-            if len(n_node) >= 3:
-                n_node[2] = _QuotedStr(orig_id_to_name.get(oid_val, ""))
+            oid_val, orig_name = _resolve_routed_net_to_orig(n_node, tag)
+            _apply_orig_net_node(node, n_node, oid_val, orig_name)
 
     # 3. Extract routed copper nodes (segment, via, arc) with safe name-resolved net IDs
     routed_copper: list[list[Any]] = []
@@ -1381,26 +1495,27 @@ def rehydrate_routed_pcb(
             continue
         if is_teardrop_zone and sig in orig_zone_sigs:
             continue
-        # Remap net and net_name cleanly back to original board
+        # Remap net and net_name cleanly back to original board (KiCad 8/9 or KiCad 10 syntax)
         zn_node = _find_first(rz, "net")
+        zn_name = _find_first(rz, "net_name")
+        drop_legacy_net_name = False
         if zn_node and len(zn_node) >= 2:
-            rid_val = int(str(zn_node[1]))
-            if rid_val not in routed_id_to_orig_id:
-                raise ValueError(f"Routed zone references unknown net ID {rid_val}.")
-            oid_val = routed_id_to_orig_id[rid_val]
-            zn_node[1] = str(oid_val)
-            zn_name = _find_first(rz, "net_name")
-            if zn_name and len(zn_name) >= 2:
-                zn_name[1] = _QuotedStr(orig_id_to_name.get(oid_val, ""))
-        else:
-            zn_name = _find_first(rz, "net_name")
-            if zn_name and len(zn_name) >= 2:
-                rnm = str(zn_name[1])
-                if rnm in scrub_to_orig_net:
-                    zn_name[1] = _QuotedStr(scrub_to_orig_net[rnm])
-        # Strip stale filled_polygon so KiCad refills fresh on pressing B
+            oid_val, orig_name = _resolve_routed_net_to_orig(zn_node, "zone")
+            if oid_val is None or (orig_uses_string_nets and not orig_name_to_id):
+                zn_node[:] = ["net", _QuotedStr(orig_name)]
+                drop_legacy_net_name = True
+            else:
+                zn_node[:] = ["net", str(oid_val)]
+                if zn_name and len(zn_name) >= 2:
+                    zn_name[1] = _QuotedStr(orig_name)
+        elif zn_name and len(zn_name) >= 2:
+            rnm = str(zn_name[1])
+            if rnm in scrub_to_orig_net:
+                zn_name[1] = _QuotedStr(scrub_to_orig_net[rnm])
+        # Strip stale filled_polygon (and legacy net_name on KiCad 10) so KiCad refills fresh on pressing B
+        skip_zone_tags = ("filled_polygon", "net_name") if drop_legacy_net_name else ("filled_polygon",)
         cleaned_rz = [
-            sub for sub in rz if not (isinstance(sub, list) and sub and str(sub[0]) == "filled_polygon")
+            sub for sub in rz if not (isinstance(sub, list) and sub and str(sub[0]) in skip_zone_tags)
         ]
         added_zones.append(cleaned_rz)
 
@@ -1472,7 +1587,8 @@ def run_offline_preflight_audit(pcb_path: str) -> dict[str, Any]:
             elif ptype in ("thru_hole", "np_thru_hole"):
                 tht_pads += 1
 
-    nets = [n for n in _find_children(root, "net") if len(n) >= 2 and str(n[1]) != "0"]
+    _, all_nets_preflight, _, _ = _extract_all_board_nets(root)
+    nets = sorted(all_nets_preflight)
     zones = _find_children(root, "zone")
     tracks = (
         len(_find_children(root, "segment"))

@@ -1,4 +1,4 @@
-# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.3)
+# Calligraphy EDA - Official KiCad Plugin (`PCM` v1.4.4)
 
 [![Foundry Portal](https://img.shields.io/badge/Foundry_Portal-calligraphyeda.com-00e5ff?style=for-the-badge)](https://calligraphyeda.com/route)
 [![KiCad 8/9/10/11 Compatible](https://img.shields.io/badge/KiCad-8%20%7C%209%20%7C%2010%20%7C%2011-314cb0?style=for-the-badge)](https://calligraphyeda.com/route)
@@ -43,7 +43,12 @@ Browse all **25 verified Proof Wall boards (`14x 4L + 11x 2L`, `9` poured planes
 
 ---
 
-## What's New in `v1.4.3`
+## What's New in `v1.4.4`
+
+- **Full KiCad 10 Name-Only `(net "Name")` Support (`calligraphy_scrubber.py` v1.3.0):** Handles KiCad 10 `(net "Name")` syntax across top-level nets, pads, copper zones, pre-routed tracks/vias/arcs, legacy `net_class`, offline pre-flight net counts, and boards with zero top-level `(net ...)` declarations. Local re-hydration converts returned cloud copper back into your original board's exact native syntax (`(net "REAL_NAME")` for KiCad 10; `(net <id>)` for KiCad 8/9).
+- **Fail-Closed Zero-Rename Upload Block:** Adds a mandatory post-scrub self-audit that blocks upload with an explicit error if any original non-`GND` net name survives unrenamed (or if a board has non-`GND` nets and `0` were renamed).
+
+## Previous Release (`v1.4.3`)
 
 - **Vector Logo, Embedded Image & UUID Scrubbing (`calligraphy_scrubber.py` v1.2.0):** Strips silkscreen/fab/user/adhesive vector graphic shapes (`gr_poly`, `gr_line`, `fp_poly`, `fp_line`, etc.) and embedded `(image ...)` bitmaps while preserving `Edge.Cuts`, `Margin`, courtyards, copper, mask, and paste geometry. Replaces every original KiCad `uuid`/`tstamp` with a deterministic zero-information RFC 4122 UUID so uploads cannot be linked back to original schematic/revision fingerprints. *(Plain disclosure: pad XY geometry, board outline, zones, and connectivity graph are sent because a router needs them to route copper.)*
 

@@ -10,14 +10,14 @@
   },
   "packages": {
     "url": "https://raw.githubusercontent.com/calligraphysystems/calligraphy-kicad-plugin/main/packages.json",
-    "sha256": "a6e77484d2ebe2d4d08a10c453bf4dab352271e8479563d538d8718fc71b8a33",
-    "update_time_utc": "2027-01-01 06:34:41",
-    "update_timestamp": 1798785281
+    "sha256": "d1a8649a3dde5852f89dcd1cfdac173edc592fc8ac5f53b58744c9e6f40570ce",
+    "update_time_utc": "2027-01-01 14:02:18",
+    "update_timestamp": 1798812138
   },
   "resources": {
     "url": "https://raw.githubusercontent.com/calligraphysystems/calligraphy-kicad-plugin/main/resources.zip",
-    "sha256": "8a4900f3c9e6f7009c01066fb357798fd10536958e726d1f0461cb15f99c8770",
-    "update_time_utc": "2027-01-01 06:34:41",
-    "update_timestamp": 1798785281
+    "sha256": "b742e9a350051dc94e80e0e10ccaf332ff3d1ef96b188151d1c80824575b0216",
+    "update_time_utc": "2027-01-01 14:02:18",
+    "update_timestamp": 1798812138
   }
 }

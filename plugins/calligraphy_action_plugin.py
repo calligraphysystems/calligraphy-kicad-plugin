@@ -1,5 +1,5 @@
 """
-Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.4.3
+Calligraphy EDA - Official KiCad 8/9/10/11 Plugin (PCM) v1.4.4
 Dual-Path IPC API (kipy for KiCad 9/10/11) & Legacy SWIG Fallback (KiCad 8/9/10)
 Zero-Network Local Pre-Flight, MIT Blind-Copper IP Scrubber, Byte Inspector & 0-DRC Routing Bridge
 https://calligraphyeda.com
@@ -49,7 +49,7 @@ except ImportError:
     wx = None
 
 
-PLUGIN_VERSION = "1.4.3"
+PLUGIN_VERSION = "1.4.4"
 FOUNDRY_BASE_URL = os.environ.get("CALLIGRAPHY_FOUNDRY_URL", "https://calligraphyeda.com").rstrip("/")
 CONFIG_PATH = os.path.expanduser("~/.calligraphy_kicad_plugin.json")
 SCRUB_MAP_CACHE_DIR = os.path.expanduser("~/.cache/calligraphy/scrub_maps")
@@ -895,21 +895,16 @@ def _write_bytes_atomic(target_path: str, data: bytes) -> None:
 
 
 def _extract_board_net_and_fp_names(pcb_text: str) -> tuple[set[str], set[str]]:
-    """Extract non-empty net names and footprint library identifiers from a `.kicad_pcb` string."""
+    """Extract non-empty net names (KiCad 8/9/10) and footprint library identifiers."""
     net_names: set[str] = set()
     fp_names: set[str] = set()
     try:
         top = scrubber.parse_sexpr(pcb_text, allow_hash_comments=False)
         if top and isinstance(top[0], list) and str(top[0][0]) == "kicad_pcb":
+            _, extracted_nets, _, _ = scrubber._extract_all_board_nets(top[0])
+            net_names.update(extracted_nets)
             for child in top[0][1:]:
-                if not isinstance(child, list) or not child:
-                    continue
-                tag = str(child[0])
-                if tag == "net" and len(child) >= 3 and str(child[1]) != "0":
-                    nm = str(child[2])
-                    if nm:
-                        net_names.add(nm)
-                elif tag == "footprint" and len(child) >= 2:
+                if isinstance(child, list) and child and str(child[0]) == "footprint" and len(child) >= 2:
                     fp = str(child[1])
                     if fp:
                         fp_names.add(fp)
