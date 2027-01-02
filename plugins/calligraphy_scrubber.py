@@ -38,7 +38,50 @@ from pathlib import Path
 from typing import Any
 
 
-SCRUBBER_VERSION = "1.3.0"
+SCRUBBER_VERSION = "1.4.4"
+_MAX_ZIP_ENTRIES = 256
+_MAX_ZIP_ENTRY_BYTES = 32 * 1024 * 1024
+_MAX_ZIP_TOTAL_BYTES = 64 * 1024 * 1024
+_MAX_PRO_BYTES = 4 * 1024 * 1024
+
+_GENERIC_STACKUP_MATERIALS = frozenset({
+    "",
+    "fr4",
+    "fr-4",
+    "copper",
+    "core",
+    "prepreg",
+    "solder mask",
+    "silk screen",
+    "dielectric",
+})
+
+_KICAD_RESERVED_LITERALS = frozenset({
+    "Default",
+    "Edge.Cuts",
+    "Margin",
+    "F.Cu",
+    "B.Cu",
+    "F.SilkS",
+    "B.SilkS",
+    "F.Silkscreen",
+    "B.Silkscreen",
+    "F.Mask",
+    "B.Mask",
+    "F.Paste",
+    "B.Paste",
+    "F.Fab",
+    "B.Fab",
+    "F.CrtYd",
+    "B.CrtYd",
+    "F.Adhes",
+    "B.Adhes",
+    "Dwgs.User",
+    "Cmts.User",
+    "Eco1.User",
+    "Eco2.User",
+    *(f"In{i}.Cu" for i in range(1, 31)),
+})
 
 _STRIP_TEXT_LAYERS = frozenset({
     "F.SilkS",
@@ -53,6 +96,14 @@ _STRIP_TEXT_LAYERS = frozenset({
     "Eco2.User",
     "F.Mask",
     "B.Mask",
+    "F.Paste",
+    "B.Paste",
+    "F.Adhes",
+    "B.Adhes",
+    "F.CrtYd",
+    "B.CrtYd",
+    "Edge.Cuts",
+    "Margin",
     "F.Cu",
     "B.Cu",
     *(f"In{i}.Cu" for i in range(1, 31)),
@@ -113,6 +164,15 @@ _STRIP_FP_TAGS = frozenset({
     "dimension",
     "group",
     "image",
+    "embedded_files",
+    "generated",
+    "table",
+})
+
+_NESTED_FORBIDDEN_TAGS = frozenset({
+    "embedded_files",
+    "sheetname",
+    "sheetfile",
 })
 
 _STRIP_PAD_TAGS = frozenset({
@@ -160,14 +220,15 @@ _PRO_STRIP_TOP_KEYS = (
 )
 
 _DRU_QUOTED_CALL_RE = re.compile(
-    r"""(?P<fn>\b(?:inNet|inNetClass|inDiffPair|inComponentClass|NetName|NetClass|Reference|Footprint|MemberOfFootprint|Value|Description|Datasheet)\b(?:\s*\(\s*|\s*[!=]=\s*))(?P<q>['"])(?P<val>(?:\\.|[^\\'"])*)(?P=q)""",
+    r"""(?P<fn>\b(?:inNet|inNetClass|inDiffPair|inComponentClass|NetName|NetClass|Reference|Footprint|MemberOfFootprint|Value|Description|Datasheet|hasProperty|inArea|intersectsArea)\b(?:\s*\(\s*|\s*[!=][=~]\s*))(?P<q>['"])(?P<val>(?:\\.|[^\\'"])*)(?P=q)""",
     re.IGNORECASE,
 )
-_DRU_WILDCARD_RE = re.compile(r"[*?]|regex\s*\(", re.IGNORECASE)
+_DRU_WILDCARD_RE = re.compile(r"[*?]|regex\s*\(|[!=]~", re.IGNORECASE)
 _DRU_HAS_NET_OR_REF_RE = re.compile(
-    r"\b(?:NetName|inNet|inNetClass|inDiffPair|Reference|Footprint|MemberOfFootprint|Value|Description|Datasheet|inComponentClass)\b",
+    r"\b(?:NetName|inNet|inNetClass|inDiffPair|Reference|Footprint|MemberOfFootprint|Value|Description|Datasheet|inComponentClass|hasProperty|inArea|intersectsArea)\b",
     re.IGNORECASE,
 )
+_DRU_REGEX_OP_RE = re.compile(r"[!=]~")
 
 
 class _QuotedStr(str):
@@ -328,6 +389,20 @@ def _is_strip_graphic_layer(layer_name: str) -> bool:
     return False
 
 
+def _strip_nested_forbidden_tags(node: list[Any], counter: list[int]) -> None:
+    """Recursively remove forbidden metadata tags (`embedded_files`, `sheetname`, `sheetfile`)."""
+    kept: list[Any] = [node[0]]
+    for sub in node[1:]:
+        if isinstance(sub, list) and sub:
+            stag = str(sub[0])
+            if stag in _NESTED_FORBIDDEN_TAGS:
+                counter[0] += 1
+                continue
+            _strip_nested_forbidden_tags(sub, counter)
+        kept.append(sub)
+    node[:] = kept
+
+
 def _replace_uuids_recursive(node: Any, counter: list[int]) -> None:
     """Replace every `(uuid ...)` and `(tstamp ...)` recursively with deterministic RFC 4122 UUIDs."""
     if not isinstance(node, list) or not node:
@@ -348,6 +423,24 @@ def _node_layer_name(node: list[Any]) -> str:
     if lyr and len(lyr) >= 2:
         return str(lyr[1])
     return ""
+
+
+def _node_layers_sig(node: list[Any]) -> str:
+    lyr = _find_first(node, "layer")
+    if lyr and len(lyr) >= 2:
+        return str(lyr[1])
+    lyrs = _find_first(node, "layers")
+    if lyrs and len(lyrs) >= 2:
+        return ",".join(sorted(str(x) for x in lyrs[1:]))
+    return ""
+
+
+def _read_zip_member_bounded(zf: zipfile.ZipFile, member: str, max_bytes: int) -> bytes:
+    with zf.open(member, "r") as fh:
+        data = fh.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"Refusing oversized ZIP entry '{member}' (>{max_bytes} bytes).")
+    return data
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -599,14 +692,27 @@ def _scrub_pro_json(
             if strip_key in data:
                 data.pop(strip_key, None)
 
+        for extra_strip in ("drc_exclusions", "component_classes"):
+            data.pop(extra_strip, None)
+        if isinstance(data.get("board"), dict):
+            data["board"].pop("drc_exclusions", None)
+            data["board"].pop("component_classes", None)
+            if isinstance(data["board"].get("design_settings"), dict):
+                data["board"]["design_settings"].pop("drc_exclusions", None)
+                data["board"]["design_settings"].pop("component_classes", None)
+
         ns = data.get("board", {}).get("design_settings", {})
         net_settings = data.get("net_settings")
         if isinstance(net_settings, dict):
+            net_settings.pop("drc_exclusions", None)
+            net_settings.pop("component_classes", None)
             classes = net_settings.get("classes")
             if isinstance(classes, list):
                 for cls_obj in classes:
                     if not isinstance(cls_obj, dict):
                         continue
+                    cls_obj.pop("description", None)
+                    cls_obj.pop("comment", None)
                     cname = str(cls_obj.get("name") or "")
                     if cname:
                         mapped_c, is_new = _map_netclass_name(cname, orig_to_scrub_nc)
@@ -614,7 +720,7 @@ def _scrub_pro_json(
                             nc_count += 1
                         cls_obj["name"] = mapped_c
 
-            # Remap explicit netclass_assignments — NEVER leak unmapped net/class names
+            # Remap explicit netclass_assignments - NEVER leak unmapped net/class names
             raw_assign = net_settings.get("netclass_assignments")
             new_assign: dict[str, list[str] | str] = {}
             if isinstance(raw_assign, dict):
@@ -727,27 +833,35 @@ def _scrub_dru_text(
     warnings: list[str] = []
     fp_map = orig_to_scrub_fp or {}
 
-    clean_lines: list[str] = []
-    for raw_ln in dru_text.splitlines():
-        s = raw_ln.strip()
-        if s.startswith("#"):
-            continue
-        in_q: str | None = None
-        out_chars: list[str] = []
-        for idx, ch in enumerate(raw_ln):
-            if ch in ('"', "'") and (idx == 0 or raw_ln[idx - 1] != "\\"):
-                if in_q is None:
-                    in_q = ch
-                elif in_q == ch:
-                    in_q = None
-            elif ch == "#" and in_q is None:
-                break
+    # Strip `#` comments while tracking quote & backslash state across newlines
+    out_chars: list[str] = []
+    in_q: str | None = None
+    escaped = False
+    i_ch = 0
+    n_dru = len(dru_text)
+    while i_ch < n_dru:
+        ch = dru_text[i_ch]
+        if in_q is not None:
             out_chars.append(ch)
-        line = "".join(out_chars).rstrip()
-        if line.strip():
-            clean_lines.append(line)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_q:
+                in_q = None
+            i_ch += 1
+            continue
+        if ch == "#":
+            while i_ch < n_dru and dru_text[i_ch] != "\n":
+                i_ch += 1
+            continue
+        if ch in ('"', "'"):
+            in_q = ch
+            escaped = False
+        out_chars.append(ch)
+        i_ch += 1
 
-    stripped = "\n".join(clean_lines)
+    stripped = "\n".join(ln.rstrip() for ln in "".join(out_chars).splitlines() if ln.strip())
     if not stripped.strip():
         return "", 0, warnings
 
@@ -847,6 +961,12 @@ def _scrub_dru_text(
 
             return f"{fn}{q}{mapped}{q}"
 
+        if _DRU_REGEX_OP_RE.search(cond_str) and _DRU_HAS_NET_OR_REF_RE.search(cond_str):
+            drop_rule = True
+            warnings.append(
+                ".kicad_dru condition uses regex operator (=~/!~) referencing design names (rule omitted locally)."
+            )
+            return "OMITTED", drop_rule
         updated = _DRU_QUOTED_CALL_RE.sub(_repl, cond_str)
         if not drop_rule and _DRU_WILDCARD_RE.search(updated) and _DRU_HAS_NET_OR_REF_RE.search(updated):
             drop_rule = True
@@ -934,7 +1054,7 @@ def _extract_edge_cuts_bbox(pcb_root: list[Any]) -> tuple[bool, int, tuple[float
 
 def _zone_geometry_sig(zone_node: list[Any]) -> str:
     """Return a geometry signature for a zone (excluding filled_polygon and name)."""
-    lyr = _node_layer_name(zone_node)
+    lyr = _node_layers_sig(zone_node)
     poly = _find_first(zone_node, "polygon")
     poly_s = dump_sexpr(poly, 0) if poly else ""
     is_td = "td" if _find_first(zone_node, "teardrop") is not None else "z"
@@ -1028,6 +1148,38 @@ def scrub_kicad_project(
             new_root.append(["title_block"])
             continue
 
+        if tag == "layers":
+            clean_layers: list[Any] = [child[0]]
+            for sub in child[1:]:
+                if isinstance(sub, list) and len(sub) >= 4:
+                    clean_layers.append(sub[:3])
+                    stats["footprint_metadata_stripped"] += 1
+                else:
+                    clean_layers.append(sub)
+            new_root.append(clean_layers)
+            continue
+
+        if tag == "setup":
+            for sub in child[1:]:
+                if isinstance(sub, list) and sub and str(sub[0]) == "stackup":
+                    clean_su: list[Any] = [sub[0]]
+                    for ssub in sub[1:]:
+                        if isinstance(ssub, list) and ssub:
+                            stag = str(ssub[0])
+                            if stag == "notes":
+                                stats["footprint_metadata_stripped"] += 1
+                                continue
+                            if stag == "layer":
+                                for lsub in ssub[1:]:
+                                    if isinstance(lsub, list) and len(lsub) >= 2 and str(lsub[0]) == "material":
+                                        mat_val = str(lsub[1]).strip().lower()
+                                        if mat_val not in _GENERIC_STACKUP_MATERIALS:
+                                            lsub[1] = _QuotedStr("dielectric")
+                        clean_su.append(ssub)
+                    sub[:] = clean_su
+            new_root.append(child)
+            continue
+
         if tag in _STRIP_TOP_LEVEL_TAGS:
             stats["footprint_metadata_stripped"] += 1
             continue
@@ -1099,6 +1251,8 @@ def scrub_kicad_project(
             z_name = _find_first(child, "name")
             if z_name and len(z_name) >= 2:
                 z_name[1] = _QuotedStr("")
+            # Strip zone (placement ...) which carries schematic (sheetname ...) paths
+            child[:] = [sub for sub in child if not (isinstance(sub, list) and sub and str(sub[0]) == "placement")]
             new_root.append(child)
             continue
 
@@ -1160,6 +1314,7 @@ def scrub_kicad_project(
                     z_name = _find_first(sub, "name")
                     if z_name and len(z_name) >= 2:
                         z_name[1] = _QuotedStr("")
+                    sub[:] = [zch for zch in sub if not (isinstance(zch, list) and zch and str(zch[0]) == "placement")]
                     new_fp.append(sub)
                     continue
                 if st == "property" and len(sub) >= 3:
@@ -1221,6 +1376,10 @@ def scrub_kicad_project(
             continue
 
         new_root.append(child)
+
+    nested_stripped = [0]
+    _strip_nested_forbidden_tags(new_root, nested_stripped)
+    stats["footprint_metadata_stripped"] += nested_stripped[0]
 
     uuid_counter = [0]
     _replace_uuids_recursive(new_root, uuid_counter)
@@ -1288,6 +1447,20 @@ def scrub_kicad_project(
         "warnings": warnings,
     }
 
+    verification = verify_scrubbed_board(
+        orig_pcb_text,
+        scrubbed_pcb_text,
+        scrub_map=scrub_map,
+        check_refdes=anonymize_refdes,
+        scrubbed_pro_text=scrubbed_pro_text,
+        scrubbed_dru_text=scrubbed_dru_text,
+    )
+    if not verification["passed"]:
+        raise ValueError(
+            "Blind-Copper forensic verification failed closed: "
+            + json.dumps(verification["leaks"])
+        )
+
     return {
         "scrubbed_pcb_text": scrubbed_pcb_text,
         "scrubbed_pro_text": scrubbed_pro_text,
@@ -1296,6 +1469,7 @@ def scrub_kicad_project(
         "outbound_bytes_total": outbound_bytes,
         "stats": stats,
         "warnings": warnings,
+        "verification": verification,
         "has_companion_rules": bool(scrubbed_pro_text is not None or scrubbed_dru_text),
     }
 
@@ -1557,6 +1731,274 @@ def rehydrate_routed_pcb(
     }
 
 
+def _rehydrate_pro_json(routed_pro_text: str, scrub_map: dict[str, Any], target_pro_filename: str) -> str:
+    """Restore scrubbed net and netclass names inside a companion `.kicad_pro` JSON file."""
+    data = json.loads(routed_pro_text)
+    scrub_to_orig_net = dict(scrub_map.get("scrub_to_orig_net") or {})
+    orig_to_scrub_nc = dict(scrub_map.get("orig_to_scrub_netclass") or {})
+    scrub_to_orig_nc = {v: k for k, v in orig_to_scrub_nc.items()}
+    if isinstance(data, dict):
+        if isinstance(data.get("meta"), dict):
+            data["meta"]["filename"] = target_pro_filename
+        ns = data.get("net_settings")
+        if isinstance(ns, dict):
+            if isinstance(ns.get("classes"), list):
+                for cls_obj in ns["classes"]:
+                    if isinstance(cls_obj, dict):
+                        cn = str(cls_obj.get("name") or "")
+                        if cn in scrub_to_orig_nc:
+                            cls_obj["name"] = scrub_to_orig_nc[cn]
+            if isinstance(ns.get("netclass_assignments"), dict):
+                restored_assign: dict[str, Any] = {}
+                for k, v in ns["netclass_assignments"].items():
+                    rk = scrub_to_orig_net.get(str(k), str(k))
+                    if isinstance(v, list):
+                        restored_assign[rk] = [scrub_to_orig_nc.get(str(c), str(c)) for c in v]
+                    else:
+                        restored_assign[rk] = scrub_to_orig_nc.get(str(v), str(v))
+                ns["netclass_assignments"] = restored_assign
+    return json.dumps(data, indent=2) + "\n"
+
+
+def verify_scrubbed_board(
+    orig_pcb_text: str,
+    scrubbed_pcb_text: str,
+    scrub_map: dict[str, Any] | None = None,
+    check_refdes: bool = True,
+    scrubbed_pro_text: str | None = None,
+    scrubbed_dru_text: str | None = None,
+) -> dict[str, Any]:
+    """Independent 10-check forensic leak and geometry verifier for scrubbed KiCad boards."""
+    orig_top = parse_sexpr(orig_pcb_text, allow_hash_comments=False)
+    scrub_top = parse_sexpr(scrubbed_pcb_text, allow_hash_comments=False)
+    if not orig_top or not isinstance(orig_top[0], list) or str(orig_top[0][0]) != "kicad_pcb":
+        raise ValueError("Original file is not a valid (kicad_pcb ...).")
+    if not scrub_top or not isinstance(scrub_top[0], list) or str(scrub_top[0][0]) != "kicad_pcb":
+        raise ValueError("Scrubbed file is not a valid (kicad_pcb ...).")
+    orig_root = orig_top[0]
+    scrub_root = scrub_top[0]
+
+    allowed_gnd = frozenset({"GND", "AGND", "DGND", "PGND"})
+    _, orig_nets, _, _ = _extract_all_board_nets(orig_root)
+    _, scrub_nets, _, _ = _extract_all_board_nets(scrub_root)
+    orig_non_gnd = {n for n in orig_nets if n not in allowed_gnd}
+    ast_net_leaks = sorted(orig_non_gnd & scrub_nets)
+    quoted_net_leaks = sorted(
+        n for n in orig_non_gnd
+        if len(n) > 1
+        and n not in ast_net_leaks
+        and n not in _KICAD_RESERVED_LITERALS
+        and f'"{n}"' in scrubbed_pcb_text
+    )
+    net_leaks = sorted(set(ast_net_leaks) | set(quoted_net_leaks))
+
+    # Original footprint library IDs, refdes, title_block strings, and MPNs
+    orig_fp_ids: set[str] = set()
+    orig_refdes: set[str] = set()
+    orig_meta_secrets: set[str] = set()
+    orig_pad_count = 0
+    tb = _find_first(orig_root, "title_block")
+    if tb:
+        for sub in tb[1:]:
+            if isinstance(sub, list) and len(sub) >= 2:
+                val = str(sub[-1]).strip()
+                if len(val) >= 4 and val not in _KICAD_RESERVED_LITERALS:
+                    orig_meta_secrets.add(val)
+    for fp in _find_children(orig_root, "footprint"):
+        if len(fp) >= 2 and str(fp[1]):
+            orig_fp_ids.add(str(fp[1]))
+        for sub in fp[2:]:
+            if not isinstance(sub, list) or not sub:
+                continue
+            st = str(sub[0])
+            if st == "pad":
+                orig_pad_count += 1
+            elif st == "property" and len(sub) >= 3:
+                pkey = str(sub[1])
+                pval = str(sub[2]).strip()
+                if pkey == "Reference" and pval:
+                    orig_refdes.add(pval)
+                elif pkey.upper() in ("MPN", "MFN", "MANF", "PARTNUMBER") and len(pval) >= 4:
+                    orig_meta_secrets.add(pval)
+            elif st == "fp_text" and len(sub) >= 3 and str(sub[1]) == "reference" and str(sub[2]):
+                orig_refdes.add(str(sub[2]))
+
+    metadata_string_leaks = sorted(s for s in orig_meta_secrets if f'"{s}"' in scrubbed_pcb_text)
+
+    scrub_fp_ids: set[str] = set()
+    scrub_refdes: set[str] = set()
+    scrub_pad_count = 0
+    forbidden_tags_found: set[str] = set()
+    stripped_texts_found: list[str] = []
+    stripped_shapes_found: list[str] = []
+    check_tags = (
+        _STRIP_TOP_LEVEL_TAGS
+        | _STRIP_FP_TAGS
+        | _STRIP_PAD_TAGS
+        | _NESTED_FORBIDDEN_TAGS
+        | {"placement"}
+    )
+
+    def _scan_tags(node: list[Any], in_fp: bool = False) -> None:
+        tag = str(node[0]) if node else ""
+        if tag in check_tags:
+            forbidden_tags_found.add(tag)
+        if tag in ("gr_text", "gr_text_box") and _is_strip_layer(_node_layer_name(node)):
+            stripped_texts_found.append(f"{tag}@{_node_layer_name(node)}")
+        if tag in _TOP_GRAPHIC_TAGS and _is_strip_graphic_layer(_node_layer_name(node)):
+            stripped_shapes_found.append(f"{tag}@{_node_layer_name(node)}")
+        if in_fp and tag in _FP_GRAPHIC_TAGS and _is_strip_graphic_layer(_node_layer_name(node)):
+            stripped_shapes_found.append(f"{tag}@{_node_layer_name(node)}")
+        for sub in node[1:]:
+            if isinstance(sub, list) and sub:
+                _scan_tags(sub, in_fp=in_fp or (tag == "footprint"))
+
+    for ch in scrub_root[1:]:
+        if not isinstance(ch, list) or not ch:
+            continue
+        _scan_tags(ch, in_fp=False)
+        if str(ch[0]) == "footprint":
+            if len(ch) >= 2 and str(ch[1]):
+                scrub_fp_ids.add(str(ch[1]))
+            for sub in ch[2:]:
+                if not isinstance(sub, list) or not sub:
+                    continue
+                st = str(sub[0])
+                if st == "pad":
+                    scrub_pad_count += 1
+                elif st == "property" and len(sub) >= 3 and str(sub[1]) == "Reference" and str(sub[2]):
+                    scrub_refdes.add(str(sub[2]))
+                elif st == "fp_text" and len(sub) >= 3 and str(sub[1]) == "reference" and str(sub[2]):
+                    scrub_refdes.add(str(sub[2]))
+
+    fp_id_leaks = sorted(f for f in (orig_fp_ids & scrub_fp_ids) if not re.match(r"^FP_\d{4}$", f))
+    refdes_leaks = (
+        sorted(r for r in (orig_refdes & scrub_refdes) if not re.match(r"^C_\d{4}$", r))
+        if check_refdes
+        else []
+    )
+
+    def _collect_uuids(node: list[Any], out: set[str]) -> None:
+        if not node:
+            return
+        tag = str(node[0])
+        if tag in ("uuid", "tstamp") and len(node) >= 2:
+            out.add(str(node[1]))
+            return
+        for ch in node[1:]:
+            if isinstance(ch, list) and ch:
+                _collect_uuids(ch, out)
+
+    orig_uuids: set[str] = set()
+    scrub_uuids: set[str] = set()
+    _collect_uuids(orig_root, orig_uuids)
+    _collect_uuids(scrub_root, scrub_uuids)
+    uuid_overlap = sorted(orig_uuids & scrub_uuids)
+
+    # Pose parity (using scrub_to_orig_fp from scrub_map when provided)
+    scrub_to_orig_fp = dict((scrub_map or {}).get("scrub_to_orig_fp") or {})
+    orig_fps = _extract_pcb_footprints_map(orig_root)
+    scrub_fps = _extract_pcb_footprints_map(scrub_root, scrub_to_orig_fp=scrub_to_orig_fp)
+    max_drift = 0.0
+    pose_parity_ok = len(orig_fps) == len(scrub_fps)
+    if pose_parity_ok:
+        for (ofp, olyr, ox, oy, oang), (sfp, slyr, sx, sy, sang) in zip(orig_fps, scrub_fps):
+            drift = max(abs(ox - sx), abs(oy - sy))
+            if drift > max_drift:
+                max_drift = drift
+            if (scrub_to_orig_fp and ofp != sfp) or olyr != slyr or drift > 1e-4 or _angle_diff_deg(oang, sang) > 1e-3:
+                pose_parity_ok = False
+
+    orig_has_edge, orig_edge_cnt, _ = _extract_edge_cuts_bbox(orig_root)
+    scrub_has_edge, scrub_edge_cnt, _ = _extract_edge_cuts_bbox(scrub_root)
+    geometry_ok = (orig_pad_count == scrub_pad_count) and (orig_has_edge == scrub_has_edge) and (orig_edge_cnt == scrub_edge_cnt)
+
+    # 10th check: companion .kicad_pro and .kicad_dru leak verification
+    companion_leaks: list[str] = []
+    if scrubbed_pro_text is not None:
+        try:
+            pdata = json.loads(scrubbed_pro_text)
+        except Exception:
+            pdata = None
+            companion_leaks.append("pro:invalid_json")
+        if isinstance(pdata, dict):
+            for bad_k in (*_PRO_STRIP_TOP_KEYS, "drc_exclusions", "component_classes"):
+                if bad_k in pdata:
+                    companion_leaks.append(f"pro:key:{bad_k}")
+            if isinstance(pdata.get("board"), dict):
+                for bad_k in ("drc_exclusions", "component_classes"):
+                    if bad_k in pdata["board"]:
+                        companion_leaks.append(f"pro:board.{bad_k}")
+                if isinstance(pdata["board"].get("design_settings"), dict):
+                    for bad_k in ("drc_exclusions", "component_classes"):
+                        if bad_k in pdata["board"]["design_settings"]:
+                            companion_leaks.append(f"pro:board.design_settings.{bad_k}")
+            if pdata.get("text_variables"):
+                companion_leaks.append("pro:text_variables_nonempty")
+            pns = pdata.get("net_settings")
+            if isinstance(pns, dict):
+                for bad_k in ("drc_exclusions", "component_classes"):
+                    if bad_k in pns:
+                        companion_leaks.append(f"pro:net_settings.{bad_k}")
+                if pns.get("netclass_patterns"):
+                    companion_leaks.append("pro:netclass_patterns_nonempty")
+                if isinstance(pns.get("netclass_assignments"), dict):
+                    for k in pns["netclass_assignments"]:
+                        if k in orig_non_gnd:
+                            companion_leaks.append(f"pro:net_assignment:{k}")
+            for nm in orig_non_gnd:
+                if len(nm) > 1 and nm not in _KICAD_RESERVED_LITERALS and f'"{nm}"' in scrubbed_pro_text:
+                    companion_leaks.append(f"pro:net:{nm}")
+    if scrubbed_dru_text:
+        if _DRU_REGEX_OP_RE.search(scrubbed_dru_text) and _DRU_HAS_NET_OR_REF_RE.search(scrubbed_dru_text):
+            companion_leaks.append("dru:regex_operator")
+        for tok in sorted(orig_non_gnd | orig_fp_ids | (orig_refdes if check_refdes else set())):
+            if len(tok) > 1 and tok not in _KICAD_RESERVED_LITERALS:
+                if f'"{tok}"' in scrubbed_dru_text or f"'{tok}'" in scrubbed_dru_text:
+                    companion_leaks.append(f"dru:literal:{tok}")
+
+    checks = {
+        "zero_net_name_leaks": len(net_leaks) == 0,
+        "zero_footprint_id_leaks": len(fp_id_leaks) == 0,
+        "zero_refdes_leaks": len(refdes_leaks) == 0,
+        "zero_uuid_overlap": len(uuid_overlap) == 0,
+        "zero_forbidden_metadata_tags": len(forbidden_tags_found) == 0 and len(metadata_string_leaks) == 0,
+        "zero_stripped_layer_texts": len(stripped_texts_found) == 0,
+        "zero_stripped_layer_graphics": len(stripped_shapes_found) == 0,
+        "zero_companion_rule_leaks": len(companion_leaks) == 0,
+        "footprint_pose_parity": pose_parity_ok,
+        "pad_and_outline_parity": geometry_ok,
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "leaks": {
+            "net_names": net_leaks[:50],
+            "footprint_ids": fp_id_leaks[:50],
+            "refdes": refdes_leaks[:50],
+            "uuid_overlap_count": len(uuid_overlap),
+            "forbidden_tags": sorted(forbidden_tags_found),
+            "metadata_strings": metadata_string_leaks[:25],
+            "stripped_layer_texts": stripped_texts_found[:25],
+            "stripped_layer_graphics_count": len(stripped_shapes_found),
+            "companion_rule_leaks": companion_leaks[:50],
+        },
+        "summary": {
+            "orig_nets": len(orig_nets),
+            "scrub_nets": len(scrub_nets),
+            "orig_footprints": len(orig_fps),
+            "scrub_footprints": len(scrub_fps),
+            "orig_pads": orig_pad_count,
+            "scrub_pads": scrub_pad_count,
+            "orig_uuids": len(orig_uuids),
+            "scrub_uuids": len(scrub_uuids),
+            "orig_edge_cuts": orig_edge_cnt,
+            "scrub_edge_cuts": scrub_edge_cnt,
+            "max_footprint_drift_mm": round(max_drift, 6),
+        },
+    }
+
+
 def run_offline_preflight_audit(pcb_path: str) -> dict[str, Any]:
     """Run a 100% offline pre-flight readiness check on a `.kicad_pcb` (zero network calls)."""
     p = Path(pcb_path)
@@ -1653,25 +2095,40 @@ def _cli_main(argv: list[str] | None = None) -> int:
 
     p_pre = sub.add_parser("preflight", help="Run zero-network local pre-flight audit")
     p_pre.add_argument("pcb", help="Path to .kicad_pcb")
+    p_pre.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_ins = sub.add_parser("inspect", help="Print exact outbound byte inspection report without writing")
     p_ins.add_argument("pcb", help="Path to .kicad_pcb")
     p_ins.add_argument("--pro", default=None, help="Optional .kicad_pro path")
     p_ins.add_argument("--dru", default=None, help="Optional .kicad_dru path")
     p_ins.add_argument("--preview-lines", type=int, default=80, help="Lines of scrubbed PCB to preview")
+    p_ins.add_argument("--json", action="store_true", help="Emit JSON verification summary")
 
     p_scr = sub.add_parser("scrub", help="Write anonymized copper files and local scrub_map.json")
     p_scr.add_argument("pcb", help="Path to .kicad_pcb")
     p_scr.add_argument("--pro", default=None, help="Optional .kicad_pro path")
     p_scr.add_argument("--dru", default=None, help="Optional .kicad_dru path")
-    p_scr.add_argument("--out-dir", required=True, help="Output directory for scrubbed files + scrub_map.json")
+    p_scr.add_argument("--out-dir", required=True, help="Output directory for scrubbed files")
+    p_scr.add_argument("--map-out", default=None, help="Optional separate private path for scrub_map.json (defaults to <out-dir>/scrub_map.json)")
     p_scr.add_argument("--keep-refdes", action="store_true", help="Do not anonymize reference designators")
+    p_scr.add_argument("--zip", action="store_true", help="Also write blind_copper_board.zip bundle")
+    p_scr.add_argument("--json", action="store_true", help="Emit JSON summary")
+
+    p_ver = sub.add_parser("verify", help="Run independent 10-check forensic leak audit against original PCB")
+    p_ver.add_argument("original_pcb", help="Untouched original .kicad_pcb")
+    p_ver.add_argument("scrubbed_pcb", help="Anonymized .kicad_pcb to audit")
+    p_ver.add_argument("--scrubbed-pro", default=None, help="Optional scrubbed .kicad_pro to audit")
+    p_ver.add_argument("--scrubbed-dru", default=None, help="Optional scrubbed .kicad_dru to audit")
+    p_ver.add_argument("--scrub-map", default=None, help="Optional scrub_map.json for footprint ID pose check")
+    p_ver.add_argument("--keep-refdes", action="store_true", help="Skip refdes leak check")
+    p_ver.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_reh = sub.add_parser("rehydrate", help="Merge routed scrubbed copper back into original .kicad_pcb")
     p_reh.add_argument("original_pcb", help="Untouched original .kicad_pcb")
-    p_reh.add_argument("routed_scrubbed_pcb", help="Returned routed scrubbed .kicad_pcb")
+    p_reh.add_argument("routed_scrubbed_pcb", help="Returned routed scrubbed .kicad_pcb or .zip bundle")
     p_reh.add_argument("scrub_map", help="Local scrub_map.json created by scrub")
     p_reh.add_argument("--out", required=True, help="Destination path for rehydrated .kicad_pcb")
+    p_reh.add_argument("--json", action="store_true", help="Emit JSON summary")
 
     args = parser.parse_args(argv)
 
@@ -1680,8 +2137,15 @@ def _cli_main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "inspect":
         res = scrub_kicad_project(args.pcb, pro_path=args.pro, dru_path=args.dru)
-        print(build_outbound_inspection_report(res, max_preview_lines=args.preview_lines))
-        return 0
+        ver = res["verification"]
+        passed_cnt = sum(1 for v in ver["checks"].values() if v)
+        total_cnt = len(ver["checks"])
+        if args.json:
+            print(json.dumps({"stats": res["stats"], "warnings": res["warnings"], "verification": ver}, indent=2))
+        else:
+            print(build_outbound_inspection_report(res, max_preview_lines=args.preview_lines))
+            print(f"\nForensic Verify: {'PASS' if ver['passed'] else 'FAIL'} ({passed_cnt}/{total_cnt})", flush=True)
+        return 0 if ver["passed"] else 1
     if args.cmd == "scrub":
         res = scrub_kicad_project(
             args.pcb,
@@ -1689,26 +2153,119 @@ def _cli_main(argv: list[str] | None = None) -> int:
             dru_path=args.dru,
             anonymize_refdes=not args.keep_refdes,
         )
+        ver = res["verification"]
+        passed_cnt = sum(1 for v in ver["checks"].values() if v)
+        total_cnt = len(ver["checks"])
+        if not ver["passed"]:
+            print(json.dumps({"ok": False, "error": "Forensic verification failed closed.", "verification": ver}, indent=2), file=sys.stderr)
+            return 1
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "blind_copper_board.kicad_pcb").write_text(res["scrubbed_pcb_text"], encoding="utf-8")
+        pcb_out = out_dir / "blind_copper_board.kicad_pcb"
+        pcb_out.write_text(res["scrubbed_pcb_text"], encoding="utf-8")
         if res.get("scrubbed_pro_text") is not None:
             (out_dir / "blind_copper_board.kicad_pro").write_text(res["scrubbed_pro_text"], encoding="utf-8")
         if res.get("scrubbed_dru_text"):
             (out_dir / "blind_copper_board.kicad_dru").write_text(res["scrubbed_dru_text"], encoding="utf-8")
-        map_path = out_dir / "scrub_map.json"
-        fd = os.open(str(map_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as mf:
+        zip_out_path = None
+        if args.zip:
+            zip_out_path = out_dir / "blind_copper_board.zip"
+            zip_out_path.write_bytes(build_outbound_zip_bytes(res, base_name="blind_copper_board"))
+        map_path = Path(args.map_out) if args.map_out else (out_dir / "scrub_map.json")
+        map_path.parent.mkdir(parents=True, exist_ok=True)
+        o_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(map_path), o_flags, 0o600)
+        mf = None
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            mf = os.fdopen(fd, "w", encoding="utf-8")
             mf.write(json.dumps(res["scrub_map"], indent=2) + "\n")
-        print(build_outbound_inspection_report(res, max_preview_lines=20))
+        finally:
+            if mf is not None:
+                mf.close()
+            else:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if args.json:
+            print(json.dumps({
+                "ok": True,
+                "scrubbed_pcb": str(pcb_out),
+                "scrubbed_zip": str(zip_out_path) if zip_out_path else None,
+                "scrub_map": str(map_path),
+                "outbound_bytes_total": res["outbound_bytes_total"],
+                "stats": res["stats"],
+                "warnings": res["warnings"],
+                "verification": ver,
+            }, indent=2))
+        else:
+            print(build_outbound_inspection_report(res, max_preview_lines=20))
+            if zip_out_path:
+                print(f"\nZIP Bundle Saved: {zip_out_path} ({zip_out_path.stat().st_size} bytes)")
+            print(f"Forensic Verify: PASS ({passed_cnt}/{total_cnt}) | scrub_map saved (0600): {map_path}")
+            print("WARNING: KEEP scrub_map.json PRIVATE (NEVER UPLOAD). Losing it permanently prevents restoring original net names.")
         return 0
+    if args.cmd == "verify":
+        orig_txt = Path(args.original_pcb).read_text(encoding="utf-8", errors="replace")
+        scrub_txt = Path(args.scrubbed_pcb).read_text(encoding="utf-8", errors="replace")
+        scrub_pro_txt = Path(args.scrubbed_pro).read_text(encoding="utf-8", errors="replace") if args.scrubbed_pro else None
+        scrub_dru_txt = Path(args.scrubbed_dru).read_text(encoding="utf-8", errors="replace") if args.scrubbed_dru else None
+        smap = json.loads(Path(args.scrub_map).read_text(encoding="utf-8")) if args.scrub_map else None
+        ver = verify_scrubbed_board(
+            orig_txt,
+            scrub_txt,
+            scrub_map=smap,
+            check_refdes=not args.keep_refdes,
+            scrubbed_pro_text=scrub_pro_txt,
+            scrubbed_dru_text=scrub_dru_txt,
+        )
+        if args.json:
+            print(json.dumps(ver, indent=2))
+        else:
+            status = "PASS" if ver["passed"] else "FAIL"
+            passed_cnt = sum(1 for v in ver["checks"].values() if v)
+            print(f"Blind-Copper Forensic Verification: {status} ({passed_cnt}/{len(ver['checks'])} checks)")
+            for k, v in ver["checks"].items():
+                print(f"  [{'PASS' if v else 'FAIL'}] {k}")
+            if not ver["passed"]:
+                print("\nLeaks detected:")
+                print(json.dumps(ver["leaks"], indent=2))
+        return 0 if ver["passed"] else 1
     if args.cmd == "rehydrate":
         orig_txt = Path(args.original_pcb).read_text(encoding="utf-8", errors="replace")
-        routed_txt = Path(args.routed_scrubbed_pcb).read_text(encoding="utf-8", errors="replace")
         smap = json.loads(Path(args.scrub_map).read_text(encoding="utf-8"))
+        routed_p = Path(args.routed_scrubbed_pcb)
+        companion_pro_bytes: bytes | None = None
+        if routed_p.suffix.lower() == ".zip":
+            with zipfile.ZipFile(routed_p, "r") as zf:
+                infos = zf.infolist()
+                if len(infos) > _MAX_ZIP_ENTRIES:
+                    raise ValueError(f"Refusing ZIP with too many entries ({len(infos)} > {_MAX_ZIP_ENTRIES}).")
+                pcb_members = [m.filename for m in infos if m.filename.lower().endswith(".kicad_pcb") and not m.filename.startswith("__MACOSX")]
+                if not pcb_members:
+                    raise ValueError(f"No .kicad_pcb found inside {routed_p}")
+                routed_txt = _read_zip_member_bounded(zf, pcb_members[0], _MAX_ZIP_ENTRY_BYTES).decode("utf-8", errors="replace")
+                pro_members = [m.filename for m in infos if m.filename.lower().endswith(".kicad_pro") and not m.filename.startswith("__MACOSX")]
+                if pro_members:
+                    companion_pro_bytes = _read_zip_member_bounded(zf, pro_members[0], _MAX_PRO_BYTES)
+        else:
+            routed_txt = routed_p.read_text(encoding="utf-8", errors="replace")
         out = rehydrate_routed_pcb(orig_txt, routed_txt, smap)
-        Path(args.out).write_text(out["rehydrated_pcb_text"], encoding="utf-8")
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(out["rehydrated_pcb_text"], encoding="utf-8")
+        saved_pro_path = None
+        if companion_pro_bytes is not None:
+            sib_pro = out_p.with_suffix(".kicad_pro")
+            if not sib_pro.exists():
+                restored_pro = _rehydrate_pro_json(companion_pro_bytes.decode("utf-8", errors="replace"), smap, sib_pro.name)
+                sib_pro.write_text(restored_pro, encoding="utf-8")
+                saved_pro_path = str(sib_pro)
         summary = {k: v for k, v in out.items() if k != "rehydrated_pcb_text"}
+        if saved_pro_path:
+            summary["companion_pro_saved"] = saved_pro_path
         print(json.dumps(summary, indent=2))
         return 0
     return 1
