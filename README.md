@@ -12,6 +12,8 @@ This plugin runs a local pre-flight check, saves a timestamped `.kicad_pcb.backu
 
 ### How It Works in 3 Steps
 
+> Before routing, run a free design check: [impedora.com/board-check/](https://impedora.com/board-check/)
+
 1. **Submit from KiCad or the browser.** Install via KiCad PCM below and click **Route This Board Now**, or upload your `.kicad_pcb` / project `.zip` at **[calligraphyeda.com/route](https://calligraphyeda.com/route)**. No account required.
 2. **Wait 15 to 60 minutes.** Footprints stay pinned at `0.00000 mm` drift, `.kicad_pro` / `.kicad_dru` rules bind verbatim, zones refill cleanly, and native KiCad DRC checks every connection.
 3. **Inspect the proof, then pay only if it is clean.**
